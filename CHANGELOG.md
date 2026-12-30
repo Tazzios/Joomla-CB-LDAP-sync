@@ -24,7 +24,7 @@
 
 ## [2.0.0] - 2026-12-01
 
-Rewrite for PHP 8.2+ and Joomla 4/5/6 with Community Builder 2.x. The previous script is available as release v1.2.0.
+Rewrite for PHP 8.2+ and Joomla 4/5/6 with Community Builder 2.x. The previous script (1.2.0 below) is available as release v1.0.0.
 
 ### Added
 - `config.sample.php`: LDAP, sources, database, table prefix, default group and avatar path are now configured in `config.php` instead of in the script.

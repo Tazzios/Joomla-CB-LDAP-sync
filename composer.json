@@ -1,6 +1,6 @@
 {
     "name": "tazzios/joomla-cb-ldap-sync",
-    "description": "Cronjob script to sync LDAP (Active Directory) with Joomla and Community Builder",
+    "description": "Joomla plugin and cronjob script to sync LDAP (Active Directory) users with Joomla and Community Builder",
     "license": "GPL-3.0-or-later",
     "require": {
         "php": ">=8.2",
