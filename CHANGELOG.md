@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-30
+
 The sync is now a Joomla plugin. How to switch is described in the README under "Switching from sync.php".
 
 ### Added

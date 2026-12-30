@@ -6,7 +6,7 @@
     <copyright>(C) Tazzios</copyright>
     <license>GNU General Public License version 3 or later; see LICENSE</license>
     <authorUrl>https://github.com/Tazzios/Joomla-CB-LDAP-sync</authorUrl>
-    <version>2.0.0</version>
+    <version>3.0.0</version>
     <description>PLG_TASK_CBLDAPSYNC_XML_DESCRIPTION</description>
     <namespace path="src">Tazzios\Plugin\Task\CbLdapSync</namespace>
     <scriptfile>script.php</scriptfile>
