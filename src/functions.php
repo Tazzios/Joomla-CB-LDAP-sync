@@ -6,12 +6,6 @@ namespace Tazzios\LdapSync;
 use InvalidArgumentException;
 use RuntimeException;
 
-/** Schrijft een regel naar de uitvoer (tekst op CLI, HTML in de browser). */
-function out(string $msg): void
-{
-    echo PHP_SAPI === 'cli' ? $msg . PHP_EOL : htmlspecialchars($msg) . "<br>\n";
-}
-
 /** Eerste waarde van een LDAP attribuut of de standaardwaarde. */
 function attr(array $entry, string $name, string $default = ''): string
 {
@@ -25,22 +19,20 @@ function isDisabled(array $entry): bool
     return ((int) attr($entry, 'useraccountcontrol', '0') & 2) === 2;
 }
 
-/** Kolommen die het script zelf beheert; die mogen niet in field_map staan. */
+/** Kolommen die de sync zelf beheert; die mogen niet in field_map staan. */
 const RESERVED_CB_COLUMNS = ['id', 'user_id', 'avatar', 'avatarapproved', 'approved', 'confirmed', 'lastupdatedate'];
 
 /** LDAP attributen die altijd nodig zijn. */
 const REQUIRED_LDAP_ATTRIBUTES = ['samaccountname', 'useraccountcontrol', 'name', 'mail'];
 
 /**
- * Maakt van de field_map uit de config een vaste structuur.
+ * Maakt van field_map een vaste structuur.
  * Een waarde is een LDAP attribuut ('department') of een lijst met opties:
  *   attribute  LDAP attribuut (verplicht)
- *   transform  'last:N', 'first:N', 'lower' of 'upper' (een tekst of een lijst, in volgorde)
- *   replace    ['zoek' => 'vervang', ...] tekstvervanging
- *   steps      bewerkingen in volgorde, na replace en transform (zie stepError); zo levert de plugin ze aan
+ *   steps      bewerkingen in volgorde (zie stepError)
  *   default    waarde als het attribuut leeg of afwezig is
  *
- * @return array<string, array{attribute:string, transforms:string[], replace:array<string,string>, steps:list<array>, default:string}>
+ * @return array<string, array{attribute:string, steps:list<array>, default:string}>
  */
 function normalizeFieldMap(array $map): array
 {
@@ -49,38 +41,13 @@ function normalizeFieldMap(array $map): array
         if (is_string($spec)) {
             $spec = ['attribute' => $spec];
         }
-        $transforms = $spec['transform'] ?? [];
         $out[(string) $column] = [
-            'attribute'  => (string) ($spec['attribute'] ?? ''),
-            'transforms' => is_array($transforms) ? array_values($transforms) : [(string) $transforms],
-            'replace'    => (array) ($spec['replace'] ?? []),
-            'steps'      => array_values((array) ($spec['steps'] ?? [])),
-            'default'    => (string) ($spec['default'] ?? ''),
+            'attribute' => (string) ($spec['attribute'] ?? ''),
+            'steps'     => array_values((array) ($spec['steps'] ?? [])),
+            'default'   => (string) ($spec['default'] ?? ''),
         ];
     }
     return $out;
-}
-
-/** Is dit een geldige transformatie? */
-function isValidTransform(string $transform): bool
-{
-    return (bool) preg_match('/^(last:[1-9][0-9]*|first:[1-9][0-9]*|lower|upper)$/', $transform);
-}
-
-/** Past een transformatie toe. */
-function applyTransform(string $value, string $transform): string
-{
-    if (!isValidTransform($transform)) {
-        throw new InvalidArgumentException(msg('TRANSFORM_UNKNOWN', $transform));
-    }
-    if ($transform === 'lower') {
-        return mb_strtolower($value);
-    }
-    if ($transform === 'upper') {
-        return mb_strtoupper($value);
-    }
-    [$kind, $n] = explode(':', $transform);
-    return $kind === 'last' ? mb_substr($value, -(int) $n) : mb_substr($value, 0, (int) $n);
 }
 
 /** Regex zoals de gebruiker hem invult, zonder scheidingstekens; \x01 komt daar nooit in voor. */
@@ -117,23 +84,18 @@ function applyStep(string $value, array $step): string
     return match ($step['action']) {
         'upper'         => mb_strtoupper($value),
         'lower'         => mb_strtolower($value),
-        'first', 'last' => applyTransform($value, $step['action'] . ':' . (int) $step['count']),
+        'first'         => mb_substr($value, 0, (int) $step['count']),
+        'last'          => mb_substr($value, -(int) $step['count']),
         'replace'       => trim(str_replace($step['search'], $replacement, $value)),
         'regex'         => trim(preg_replace(regexPattern($step['search']), $replacement, $value)
             ?? throw new RuntimeException(msg('REGEX_FAILED', preg_last_error_msg()))),
     };
 }
 
-/** Waarde voor een veld uit een LDAP entry, met vervangingen en transformaties. */
+/** Waarde voor een veld uit een LDAP entry, met de bewerkingen uit steps. */
 function fieldValue(array $entry, array $spec): string
 {
     $value = attr($entry, $spec['attribute']);
-    if ($spec['replace']) {
-        $value = trim(strtr($value, $spec['replace']));
-    }
-    foreach ($spec['transforms'] as $transform) {
-        $value = applyTransform($value, $transform);
-    }
     foreach ($spec['steps'] as $step) {
         $value = applyStep($value, $step);
     }
@@ -218,17 +180,12 @@ function ldapAttributes(array $config): array
 
 /**
  * Controleert de configuratie.
- * @param bool $withDb false als Joomla de databaseverbinding levert (plugin)
  * @return string[] foutmeldingen (leeg = goed)
  */
-function validateConfig(array $config, bool $withDb = true): array
+function validateConfig(array $config): array
 {
     $errors = [];
-    $required = ['ldap.uri', 'ldap.user', 'ldap.password'];
-    if ($withDb) {
-        array_push($required, 'db.host', 'db.user', 'db.name', 'db.prefix');
-    }
-    foreach ($required as $key) {
+    foreach (['ldap.uri', 'ldap.user', 'ldap.password'] as $key) {
         [$a, $b] = explode('.', $key);
         if (!isset($config[$a][$b]) || !is_string($config[$a][$b]) || $config[$a][$b] === '') {
             $errors[] = msg('CFG_MISSING', $key);
@@ -236,9 +193,6 @@ function validateConfig(array $config, bool $withDb = true): array
     }
     if (isset($config['ldap']['uri']) && !preg_match('#^ldaps?://#i', (string) $config['ldap']['uri'])) {
         $errors[] = msg('CFG_URI');
-    }
-    if (isset($config['db']['prefix']) && !preg_match('/^[A-Za-z0-9_]+_$/', (string) $config['db']['prefix'])) {
-        $errors[] = msg('CFG_PREFIX');
     }
     if (empty($config['sources']) || !is_array($config['sources'])) {
         $errors[] = msg('CFG_NO_SOURCES');
@@ -268,21 +222,10 @@ function validateConfig(array $config, bool $withDb = true): array
         if ($n['attribute'] === '') {
             $errors[] = msg('CFG_NO_ATTRIBUTE', $column);
         }
-        foreach ($n['transforms'] as $t) {
-            if (!isValidTransform($t)) {
-                $errors[] = msg('CFG_TRANSFORM', $column, $t);
-            }
-        }
         foreach ($n['steps'] as $i => $step) {
             $error = is_array($step) ? stepError($step) : msg('STEP_INVALID');
             if ($error !== '') {
                 $errors[] = msg('CFG_STEP', $column, $i + 1, $error);
-            }
-        }
-        foreach ($n['replace'] as $from => $to) {
-            if ($from === '' || !is_string($to)) {
-                $errors[] = msg('CFG_REPLACE', $column);
-                break;
             }
         }
     }

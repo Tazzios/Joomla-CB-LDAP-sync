@@ -6,8 +6,8 @@ namespace Tazzios\LdapSync;
 use Closure;
 
 /**
- * Teksten voor het log. Het losse script gebruikt de Nederlandse teksten hieronder; de plugin zet $translator,
- * zodat dezelfde sleutels uit de taalbestanden van Joomla komen (PLG_TASK_CBLDAPSYNC_LOG_<sleutel>).
+ * Teksten voor het log. De plugin zet $translator, zodat ze uit de taalbestanden van Joomla komen
+ * (PLG_TASK_CBLDAPSYNC_LOG_<sleutel>). De Nederlandse teksten hieronder zijn de terugval en worden in de tests gebruikt.
  */
 final class Messages
 {
@@ -70,12 +70,10 @@ final class Messages
         'SAVE_REFUSED' => 'geweigerd door Joomla: %s',
         'DELETE_REFUSED' => 'Joomla of een andere extensie weigerde het verwijderen',
         'COLUMN_NAME' => 'Ongeldige kolomnaam %s',
-        'TABLE_PREFIX' => 'Ongeldige tabelprefix',
         'PHOTO_UNREADABLE' => 'foto kan niet worden gelezen',
         'PHOTO_INVALID' => 'foto is geen geldige afbeelding',
         'PHOTO_TOO_LARGE' => 'foto is te groot (%d x %d)',
         'FILE_WRITE' => 'kan %s niet schrijven',
-        'TRANSFORM_UNKNOWN' => "Onbekende transformatie '%s'",
         'STEP_COUNT' => 'het aantal tekens moet minimaal 1 zijn',
         'STEP_SEARCH' => 'de zoektekst is leeg',
         'STEP_REGEX' => "ongeldige regex '%s'",
@@ -84,17 +82,14 @@ final class Messages
         'REGEX_FAILED' => 'regex mislukt: %s',
         'CFG_MISSING' => '%s ontbreekt',
         'CFG_URI' => 'ldap.uri moet beginnen met ldap:// of ldaps://',
-        'CFG_PREFIX' => 'db.prefix moet eindigen op een underscore, bv. jos_',
         'CFG_NO_SOURCES' => 'sources is leeg',
         'CFG_SOURCE_DN' => 'bron %s heeft geen dn',
         'CFG_SOURCE_TYPE' => 'bron %s heeft een ongeldig type (o, c of g)',
         'CFG_COLUMN_NAME' => "field_map: ongeldige kolomnaam '%s'",
-        'CFG_RESERVED' => "field_map: kolom '%s' wordt door het script zelf beheerd",
+        'CFG_RESERVED' => "field_map: kolom '%s' wordt door de sync zelf beheerd",
         'CFG_SPEC' => "field_map: '%s' moet een attribuut of een lijst met opties zijn",
         'CFG_NO_ATTRIBUTE' => "field_map: '%s' heeft geen attribute",
-        'CFG_TRANSFORM' => "field_map: '%s' heeft een ongeldige transform '%s' (last:N, first:N, lower, upper)",
         'CFG_STEP' => "field_map: '%s' bewerking %d: %s",
-        'CFG_REPLACE' => "field_map: '%s' heeft een ongeldige replace",
         'CFG_DUPLICATE' => "CB veld '%s' staat dubbel in de veldkoppeling",
         'CFG_USER_PARAMS' => 'de parameters voor nieuwe gebruikers zijn geen geldige JSON',
         'CFG_ORPHANS' => "ongeldige orphans.action '%s' (none, disable of delete)",

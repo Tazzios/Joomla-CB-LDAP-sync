@@ -97,7 +97,7 @@ function releaseNotes(text, version) {
     ...body,
     '',
     '### Installation',
-    `Install **${packageZipName(version)}** via System, Install, Extensions. It updates an existing installation of the plugin. For the standalone script, use the source code.`,
+    `Install **${packageZipName(version)}** via System, Install, Extensions. It updates an existing installation of the plugin.`,
     '',
   ].join('\n');
 }

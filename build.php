@@ -19,7 +19,7 @@ $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($plugin, F
 foreach ($files as $file) {
     $zip->addFile($file->getPathname(), str_replace('\\', '/', substr($file->getPathname(), strlen($plugin) + 1)));
 }
-// Synclogica, gedeeld met sync.php (JoomlaDb niet: de plugin gebruikt de verbinding van Joomla)
+// Synclogica
 foreach (['Messages', 'functions', 'Contracts', 'Ldap', 'Avatars', 'RunLog', 'Sync'] as $name) {
     $zip->addFile(__DIR__ . "/src/$name.php", "lib/$name.php");
 }

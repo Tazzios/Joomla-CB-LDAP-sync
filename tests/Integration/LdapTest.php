@@ -10,8 +10,8 @@ use RuntimeException;
 /** Test Ldap tegen een echte LDAP server met de gegevens uit tests/ldap/data.php (starten: tests/ldap/start.sh). */
 final class LdapTest extends TestCase
 {
-    public const USER = 'CN=sync,DC=test';
-    public const PASSWORD = 'sync-test';
+    private const USER = 'CN=sync,DC=test';
+    private const PASSWORD = 'sync-test';
     private array $log = [];
 
     protected function setUp(): void
@@ -21,14 +21,14 @@ final class LdapTest extends TestCase
         }
     }
 
-    public static function available(): bool
+    private static function available(): bool
     {
         $address = parse_url(self::uri());
         $socket = @fsockopen($address['host'], $address['port'] ?? 389, $code, $error, 1);
         return $socket && fclose($socket);
     }
 
-    public static function uri(): string
+    private static function uri(): string
     {
         return getenv('TEST_LDAP_URI') ?: 'ldap://127.0.0.1:33389';
     }
@@ -50,14 +50,14 @@ final class LdapTest extends TestCase
     {
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('LDAP bind mislukt: Invalid credentials');
-        new Ldap(self::uri(), self::USER, 'fout');
+        new Ldap(self::uri(), self::USER, 'fout', '', fn() => null);
     }
 
     public function testUnreachableServerIsReported(): void
     {
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage("LDAP bind mislukt: Can't contact LDAP server");
-        new Ldap('ldap://127.0.0.1:1', self::USER, self::PASSWORD);
+        new Ldap('ldap://127.0.0.1:1', self::USER, self::PASSWORD, '', fn() => null);
     }
 
     public function testOuContainsUsersOfSubOusButNoComputers(): void

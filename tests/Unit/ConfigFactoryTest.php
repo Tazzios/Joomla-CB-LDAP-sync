@@ -38,7 +38,7 @@ final class ConfigFactoryTest extends TestCase
         $dir = sys_get_temp_dir() . '/cbldapsync-' . getmypid();
         mkdir("$dir/images/comprofiler", 0777, true);
         $config = ConfigFactory::fromParams($this->params(), $dir);
-        $errors = validateConfig($config, false);
+        $errors = validateConfig($config);
         rmdir("$dir/images/comprofiler");
         rmdir("$dir/images");
         rmdir($dir);
@@ -87,10 +87,9 @@ final class ConfigFactoryTest extends TestCase
 
     public function testEmptySettingsAreReportedByValidation(): void
     {
-        $errors = validateConfig(ConfigFactory::fromParams([], '/bestaat-niet'), false);
+        $errors = validateConfig(ConfigFactory::fromParams([], '/bestaat-niet'));
         $this->assertContains('ldap.uri ontbreekt', $errors);
         $this->assertContains('sources is leeg', $errors);
-        $this->assertNotContains('db.host ontbreekt', $errors);
     }
 
     public function testDuplicateColumnIsRefused(): void

@@ -13,10 +13,10 @@ final class Ldap implements UserDirectory
     /** @var callable(string, string):void */
     private $log;
 
-    /** @param (callable(string, string):void)|null $log voor waarschuwingen (tekst, niveau); standaard out() */
-    public function __construct(string $uri, string $user, string $password, string $caCert = '', ?callable $log = null)
+    /** @param callable(string, string):void $log voor waarschuwingen (tekst, niveau) */
+    public function __construct(string $uri, string $user, string $password, string $caCert, callable $log)
     {
-        $this->log = $log ?? out(...);
+        $this->log = $log(...);
         if ($caCert !== '') {
             ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $caCert);
         }

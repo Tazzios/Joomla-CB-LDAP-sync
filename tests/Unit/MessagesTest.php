@@ -32,7 +32,7 @@ final class MessagesTest extends TestCase
     public function testEveryUsedKeyExists(): void
     {
         $code = '';
-        foreach (['src/*.php', 'plugin/src/*.php', 'plugin/src/*/*.php', 'sync.php'] as $pattern) {
+        foreach (['src/*.php', 'plugin/src/*.php', 'plugin/src/*/*.php'] as $pattern) {
             foreach (glob(__DIR__ . "/../../$pattern") as $file) {
                 $code .= file_get_contents($file);
             }
@@ -40,7 +40,7 @@ final class MessagesTest extends TestCase
         preg_match_all("/msg\\('([A-Z_]+)'/", $code, $used);
         $this->assertSame([], array_diff($used[1], array_keys(Messages::TEXTS)));
         foreach (array_keys(Messages::TEXTS) as $key) {
-$rest = str_replace("'$key' =>", '', $code);
+            $rest = str_replace("'$key' =>", '', $code);
             $used = str_contains($rest, "'$key'") || str_contains($rest, "'" . preg_replace('/_DRY$/', '', $key) . "'");
             $this->assertTrue($used, "$key wordt niet gebruikt");
         }

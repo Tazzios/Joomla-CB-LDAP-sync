@@ -49,7 +49,16 @@ final class FunctionsTest extends TestCase
 
     private function map(): array
     {
-        return (require __DIR__ . '/../../config.sample.php')['field_map'];
+        return [
+            'firstname'          => 'givenname',
+            'cb_achternaam'      => 'sn',
+            'cb_afdeling'        => 'department',
+            'cb_telnrkort'       => ['attribute' => 'telephonenumber', 'steps' => [['action' => 'last', 'count' => 3]]],
+            'cb_functiebenaming' => ['attribute' => 'title', 'steps' => [
+                ['action' => 'replace', 'search' => 'medewerker ', 'replacement' => 'Mdw. '],
+            ]],
+            'cb_Data'            => 'Custom-data',
+        ];
     }
 
     public function testCbFieldsMapsAttributes(): void
@@ -120,19 +129,8 @@ final class FunctionsTest extends TestCase
     public static function fieldProvider(): array
     {
         $tel = ['telephonenumber' => [0 => '070-3611234']];
-        $title = ['title' => [0 => 'medewerker ICT']];
-        $rep = ['attribute' => 'title', 'replace' => ['medewerker ' => 'Mdw. ', ' medewerker' => '']];
         return [
             'plain string'          => ['telephonenumber', $tel, '070-3611234'],
-            'last 3'                => [['attribute' => 'telephonenumber', 'transform' => 'last:3'], $tel, '234'],
-            'last longer than text' => [['attribute' => 'telephonenumber', 'transform' => 'last:99'], $tel, '070-3611234'],
-            'first 3'               => [['attribute' => 'telephonenumber', 'transform' => 'first:3'], $tel, '070'],
-            'lower'                 => [['attribute' => 'title', 'transform' => 'lower'], $title, 'medewerker ict'],
-            'upper'                 => [['attribute' => 'title', 'transform' => 'upper'], ['title' => [0 => 'Zoë']], 'ZOË'],
-            'transform list'        => [['attribute' => 'telephonenumber', 'transform' => ['last:7', 'first:3']], $tel, '361'],
-            'replace prefix'        => [$rep, $title, 'Mdw. ICT'],
-            'replace suffix'        => [$rep, ['title' => [0 => 'ICT medewerker']], 'ICT'],
-            'replace no match'      => [$rep, ['title' => [0 => 'Griffier']], 'Griffier'],
             'default if missing'    => [['attribute' => 'department', 'default' => 'onbekend'], [], 'onbekend'],
             'default if empty'      => [['attribute' => 'department', 'default' => 'onbekend'], ['department' => [0 => '']], 'onbekend'],
             'missing no default'    => ['department', [], ''],
@@ -140,10 +138,10 @@ final class FunctionsTest extends TestCase
         ];
     }
 
-    public function testApplyTransformRejectsUnknown(): void
+    public function testApplyStepRejectsUnknown(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        applyTransform('x', 'reverse');
+        applyStep('x', ['action' => 'reverse']);
     }
 
     public function testLdapAttributesComeFromFieldMap(): void
@@ -164,7 +162,6 @@ final class FunctionsTest extends TestCase
     {
         return [
             'ldap' => ['uri' => 'ldaps://dc:636', 'user' => 'u', 'password' => 'p'],
-            'db' => ['host' => 'h', 'user' => 'u', 'password' => 'p', 'name' => 'j', 'prefix' => 'jos_'],
             'sources' => [['dn' => 'OU=a,DC=b', 'type' => 'o']],
             'disabled_sources' => [['dn' => 'OU=d,DC=b', 'type' => 'g']],
             'avatar_dir' => sys_get_temp_dir(),
@@ -180,15 +177,13 @@ final class FunctionsTest extends TestCase
     {
         $c = $this->validConfig();
         $c['ldap']['uri'] = 'dc.local';
-        $c['db']['prefix'] = 'jos';
         $c['sources'] = [['dn' => '', 'type' => 'x']];
         $c['avatar_dir'] = '/bestaat/niet';
-        unset($c['db']['name']);
+        unset($c['ldap']['user']);
 
         $errors = implode("\n", validateConfig($c));
-        $this->assertStringContainsString('db.name ontbreekt', $errors);
+        $this->assertStringContainsString('ldap.user ontbreekt', $errors);
         $this->assertStringContainsString('ldap.uri moet beginnen', $errors);
-        $this->assertStringContainsString('underscore', $errors);
         $this->assertStringContainsString('geen dn', $errors);
         $this->assertStringContainsString('ongeldig type', $errors);
         $this->assertStringContainsString('avatar_dir', $errors);
@@ -200,17 +195,13 @@ final class FunctionsTest extends TestCase
         $c['field_map'] = [
             'bad-name'   => 'department',
             'avatar'     => 'department',
-            'cb_leeg'    => ['transform' => 'lower'],
-            'cb_trans'   => ['attribute' => 'title', 'transform' => 'reverse'],
-            'cb_replace' => ['attribute' => 'title', 'replace' => ['' => 'x']],
+            'cb_leeg'    => ['steps' => [['action' => 'lower']]],
             'cb_type'    => 5,
         ];
         $errors = implode("\n", validateConfig($c));
         $this->assertStringContainsString("ongeldige kolomnaam 'bad-name'", $errors);
-        $this->assertStringContainsString("'avatar' wordt door het script zelf beheerd", $errors);
+        $this->assertStringContainsString("'avatar' wordt door de sync zelf beheerd", $errors);
         $this->assertStringContainsString("'cb_leeg' heeft geen attribute", $errors);
-        $this->assertStringContainsString("ongeldige transform 'reverse'", $errors);
-        $this->assertStringContainsString("'cb_replace' heeft een ongeldige replace", $errors);
         $this->assertStringContainsString("'cb_type' moet een attribuut", $errors);
     }
 
@@ -228,13 +219,6 @@ final class FunctionsTest extends TestCase
         $c = $this->validConfig();
         $c['sources'] = [];
         $this->assertContains('sources is leeg', validateConfig($c));
-    }
-
-    public function testSampleConfigIsStructurallyValid(): void
-    {
-        $c = require __DIR__ . '/../../config.sample.php';
-        $c['avatar_dir'] = sys_get_temp_dir();
-        $this->assertSame([], validateConfig($c));
     }
 
     #[DataProvider('steps')]
@@ -278,7 +262,7 @@ final class FunctionsTest extends TestCase
             ['action' => 'eval'],
             ['action' => 'upper'],
         ]]]];
-        $errors = array_values(preg_grep('/bewerking/', validateConfig($config, false)));
+        $errors = array_values(preg_grep('/bewerking/', validateConfig($config)));
         $this->assertCount(4, $errors);
         $this->assertStringContainsString("bewerking 1: ongeldige regex '('", $errors[0]);
     }

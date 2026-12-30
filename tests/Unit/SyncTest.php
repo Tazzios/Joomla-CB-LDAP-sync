@@ -24,7 +24,7 @@ final class SyncTest extends TestCase
             'avatar_mode' => 'none',
             'field_map' => [
                 'cb_kantoor' => 'physicaldeliveryofficename',
-                'cb_functiebenaming' => ['attribute' => 'title', 'replace' => ['medewerker ' => 'Mdw. ']],
+                'cb_functiebenaming' => ['attribute' => 'title', 'steps' => [['action' => 'replace', 'search' => 'medewerker ', 'replacement' => 'Mdw. ']]],
             ],
         ];
     }

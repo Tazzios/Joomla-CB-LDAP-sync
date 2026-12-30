@@ -57,7 +57,7 @@ final class CbLdapSync extends CMSPlugin implements SubscriberInterface
 
     protected function syncUsers(ExecuteTaskEvent $event): int
     {
-        // De synclogica is gedeeld met het losse cronscript
+        // De synclogica uit src/, door build.php in het pakket gezet
         foreach (['Messages', 'functions', 'Contracts', 'Ldap', 'Avatars', 'RunLog', 'Sync'] as $file) {
             require_once \dirname(__DIR__, 2) . "/lib/$file.php";
         }
@@ -76,7 +76,7 @@ final class CbLdapSync extends CMSPlugin implements SubscriberInterface
 
         try {
             $config = ConfigFactory::fromParams($this->params->toArray(), JPATH_ROOT);
-            $errors = validateConfig($config, false);
+            $errors = validateConfig($config);
             if ($errors) {
                 $log(msg('SETTINGS_ERROR', implode('; ', $errors)), 'error');
                 return Status::KNOCKOUT;

@@ -3,24 +3,115 @@ declare(strict_types=1);
 
 namespace Tazzios\LdapSync;
 
+use Joomla\Database\DatabaseFactory;
+use Joomla\Database\DatabaseInterface;
+use mysqli;
+use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tazzios\Plugin\Task\CbLdapSync\Store\JoomlaStore;
+use Tazzios\Plugin\Task\CbLdapSync\Store\UserApi;
 
-require_once __DIR__ . '/DatabaseTestCase.php';
 require_once __DIR__ . '/../Unit/FakeDirectory.php';
 
-/** Draait Sync met de echte JoomlaDb tegen MariaDB/MySQL. */
-class SyncDatabaseTest extends DatabaseTestCase
+/**
+ * Draait Sync met de opslag van de plugin op een lege MariaDB/MySQL database met het Joomla 6 schema.
+ * Omgevingsvariabelen: TEST_DB_HOST (standaard 127.0.0.1), TEST_DB_PORT (33306),
+ * TEST_DB_USER (root), TEST_DB_PASSWORD (test), TEST_DB_NAME (joomla_test).
+ * Zonder database worden de tests overgeslagen.
+ */
+final class SyncDatabaseTest extends TestCase
 {
     private array $log = [];
     private bool $details = false;
+    private SqlUserApi $api;
+    private static ?mysqli $db = null;
+    private array $cfg;
 
-    /** De opslag die getest wordt; JoomlaStoreTest vervangt deze door die van de plugin. */
-    protected function store(): UserStore
+    public static function setUpBeforeClass(): void
     {
-        return new JoomlaDb($this->cfg['db']);
+        mysqli_report(MYSQLI_REPORT_OFF);
+        $db = @new mysqli(
+            getenv('TEST_DB_HOST') ?: '127.0.0.1',
+            getenv('TEST_DB_USER') ?: 'root',
+            getenv('TEST_DB_PASSWORD') ?: 'test',
+            getenv('TEST_DB_NAME') ?: 'joomla_test',
+            (int) (getenv('TEST_DB_PORT') ?: 33306)
+        );
+        if ($db->connect_errno) {
+            return;
+        }
+        $db->set_charset('utf8mb4');
+        $db->query('SET FOREIGN_KEY_CHECKS=0');
+        foreach (['users', 'user_usergroup_map', 'user_profiles', 'comprofiler', 'comprofiler_fields', 'comprofiler_plugin'] as $t) {
+            $db->query("DROP TABLE IF EXISTS jos_$t");
+        }
+        // Schema bestaat uit meerdere statements
+        if (!$db->multi_query(file_get_contents(__DIR__ . '/../fixtures/schema.sql'))) {
+            throw new RuntimeException('Schema laden mislukt: ' . $db->error);
+        }
+        do {
+            $db->store_result();
+        } while ($db->more_results() && $db->next_result());
+        if ($db->errno) {
+            throw new RuntimeException('Schema laden mislukt: ' . $db->error);
+        }
+        self::$db = $db;
+        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     }
 
-    protected function run_sync(array $dir, bool $dry = false): int
+    protected function setUp(): void
+    {
+        if (self::$db === null) {
+            $this->markTestSkipped('Geen testdatabase beschikbaar (zie docker-compose.test.yml)');
+        }
+        foreach (['users', 'user_usergroup_map', 'user_profiles', 'comprofiler', 'comprofiler_fields', 'comprofiler_plugin'] as $t) {
+            self::$db->query("TRUNCATE TABLE jos_$t");
+        }
+        $this->cfg = [
+            'sources' => [['dn' => 'OU=act', 'type' => 'o']],
+            'disabled_sources' => [['dn' => 'OU=off', 'type' => 'o']],
+            'joomla' => ['default_group' => 2, 'user_params' => '{"auth_type":"LDAP"}'],
+            'avatar_dir' => sys_get_temp_dir(),
+            'field_map' => [
+                'firstname'          => 'givenname',
+                'cb_achternaam'      => 'sn',
+                'cb_afdeling'        => 'department',
+                'cb_telnrkort'       => ['attribute' => 'telephonenumber', 'steps' => [['action' => 'last', 'count' => 3]]],
+                'cb_functiebenaming' => ['attribute' => 'title', 'steps' => [
+                    ['action' => 'replace', 'search' => 'medewerker ', 'replacement' => 'Mdw. '],
+                ]],
+            ],
+            'db' => [
+                'host' => getenv('TEST_DB_HOST') ?: '127.0.0.1',
+                'port' => (int) (getenv('TEST_DB_PORT') ?: 33306),
+                'user' => getenv('TEST_DB_USER') ?: 'root',
+                'password' => getenv('TEST_DB_PASSWORD') ?: 'test',
+                'name' => getenv('TEST_DB_NAME') ?: 'joomla_test',
+                'prefix' => 'jos_',
+            ],
+        ];
+    }
+
+    private function row(string $sql): ?array
+    {
+        return self::$db->query($sql)->fetch_assoc();
+    }
+
+    private function store(): UserStore
+    {
+        $cfg = $this->cfg['db'];
+        $db = (new DatabaseFactory())->getDriver(getenv('TEST_JOOMLA_DRIVER') ?: 'mysqli', [
+            'host'     => $cfg['host'],
+            'port'     => $cfg['port'],
+            'user'     => $cfg['user'],
+            'password' => $cfg['password'],
+            'database' => $cfg['name'],
+            'prefix'   => $cfg['prefix'],
+        ]);
+        return new JoomlaStore($db, $this->api = new SqlUserApi($db));
+    }
+
+    private function run_sync(array $dir, bool $dry = false): int
     {
         $this->log = [];
         $code = (new Sync(new FakeDirectory($dir), $this->store(), $this->cfg, function (string $m): void { $this->log[] = $m; }, $dry, $this->details))->run();
@@ -101,7 +192,7 @@ class SyncDatabaseTest extends DatabaseTestCase
 
     public function testCustomFieldMapWritesToSiteSpecificColumn(): void
     {
-        $this->cfg['field_map'] = ['cb_kantoor' => ['attribute' => 'department', 'transform' => 'upper']];
+        $this->cfg['field_map'] = ['cb_kantoor' => ['attribute' => 'department', 'steps' => [['action' => 'upper']]]];
         $dir = $this->entries();
         $dir['OU=act'] = [FakeDirectory::entry('jan', '512', ['department' => [0 => 'ict']])];
         $this->run_sync($dir);
@@ -274,15 +365,94 @@ class SyncDatabaseTest extends DatabaseTestCase
         $this->assertSame('1', $this->row('SELECT COUNT(*) c FROM jos_users')['c']);
     }
 
-    public function testDuplicateEmailDoesNotBreakRun(): void
+    public function testUnchangedUserIsNotSavedAgain(): void
     {
-        $dir = $this->entries();
-        $dir['OU=act'] = [
-            FakeDirectory::entry('a', '512', ['mail' => [0 => 'zelfde@example.nl']]),
-            FakeDirectory::entry('b', '512', ['mail' => [0 => 'zelfde@example.nl']]),
+        $dir = ['OU=act' => [FakeDirectory::entry('jan')], 'OU=off' => [], 'OU=uit' => []];
+        $this->run_sync($dir);
+        $this->assertSame(['create'], $this->api->calls);
+        $this->run_sync($dir);
+        $this->assertSame([], $this->api->calls);
+
+        $dir['OU=off'] = [FakeDirectory::entry('jan')];
+        $dir['OU=act'] = [FakeDirectory::entry('piet')];
+        $this->run_sync($dir);
+        $this->assertSame(['create', 'update'], $this->api->calls);
+        $this->run_sync($dir);
+        $this->assertSame([], $this->api->calls);
+    }
+
+    public function testNewProfileIsApprovedEvenIfCommunityBuilderCreatedIt(): void
+    {
+        $store = $this->store();
+        $this->api->profileOnCreate = true;
+        $id = $store->createUser('jan', 'Jan', 'jan@example.nl', 2, '{}');
+        $this->assertSame([$id, 1, 1], array_map('intval', array_values($this->row("SELECT id, approved, confirmed FROM jos_comprofiler WHERE user_id = $id"))));
+    }
+
+    public function testBlockingWorksEvenIfJoomlaRefuses(): void
+    {
+        $store = $this->store();
+        $id = $store->createUser('jan', 'Jan', '', 2, '{}');
+        $this->api->refuse = true;
+        $this->assertTrue($store->blockUser('jan'));
+        $this->assertFalse($store->isActive('jan'));
+        $this->assertFalse($store->blockUser('jan'));
+    }
+}
+
+/** Vervangt de API van Joomla, die er in de tests niet is. Laat het CB profiel bij verwijderen staan, dat ruimt de opslag zelf op. */
+final class SqlUserApi implements UserApi
+{
+    public array $calls = [];
+    public bool $refuse = false;
+    public bool $profileOnCreate = false;
+
+    public function __construct(private DatabaseInterface $db)
+    {
+    }
+
+    public function create(array $data): int
+    {
+        $this->calls[] = 'create';
+        $row = (object) [
+            'username' => $data['username'], 'name' => $data['name'], 'email' => $data['email'], 'params' => $data['params'],
+            'password' => password_hash(bin2hex(random_bytes(32)), PASSWORD_BCRYPT, ['cost' => 4]), 'registerDate' => gmdate('Y-m-d H:i:s'),
         ];
-        // Joomla heeft geen unieke index op e-mail: beide worden aangemaakt (zie README, verbeterpunt)
-        $this->assertSame(0, $this->run_sync($dir));
-        $this->assertSame('2', $this->row('SELECT COUNT(*) c FROM jos_users')['c']);
+        $this->db->insertObject('#__users', $row);
+        $id = (int) $this->db->insertid();
+        $this->db->setQuery("INSERT INTO #__user_usergroup_map (user_id, group_id) VALUES ($id, {$data['group']})")->execute();
+        if ($this->profileOnCreate) {
+            $this->db->setQuery("INSERT INTO #__comprofiler (id, user_id, approved, confirmed) VALUES ($id, $id, 0, 0)")->execute();
+        }
+        return $id;
+    }
+
+    public function update(int $id, array $data): bool
+    {
+        $this->calls[] = 'update';
+        if ($this->refuse) {
+            throw new RuntimeException('geweigerd');
+        }
+        $row = (object) ($data + ['id' => $id]);
+        return $this->db->updateObject('#__users', $row, 'id');
+    }
+
+    public function check(?int $id, array $data): string
+    {
+        return '';
+    }
+
+    public function delete(int $id): void
+    {
+        if ($this->isSuperUser($id)) {
+            throw new RuntimeException('Super User wordt niet verwijderd');
+        }
+        $this->db->setQuery("DELETE FROM #__user_usergroup_map WHERE user_id = $id")->execute();
+        $this->db->setQuery("DELETE FROM #__users WHERE id = $id")->execute();
+    }
+
+    public function isSuperUser(int $id): bool
+    {
+        return (bool) $this->db->setQuery("SELECT 1 FROM #__user_usergroup_map WHERE group_id = 8 AND user_id = $id")->loadResult();
     }
 }

@@ -10,7 +10,7 @@ use function Tazzios\LdapSync\msg;
 
 defined('_JEXEC') or die;
 
-/** Zet de plugininstellingen om naar de configuratie die Sync verwacht (zie config.sample.php). */
+/** Zet de plugininstellingen om naar de configuratie die Sync verwacht. */
 final class ConfigFactory
 {
     public static function fromParams(array $params, string $siteRoot): array
