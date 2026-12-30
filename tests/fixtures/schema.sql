@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS `jos_user_usergroup_map` (
   PRIMARY KEY (`user_id`,`group_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 DEFAULT COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `jos_user_profiles` (
+  `user_id` int NOT NULL,
+  `profile_key` varchar(100) NOT NULL,
+  `profile_value` text NOT NULL,
+  `ordering` int NOT NULL DEFAULT 0,
+  UNIQUE KEY `idx_user_id_profile_key` (`user_id`,`profile_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Simple user profile storage table';
+
 CREATE TABLE IF NOT EXISTS `jos_comprofiler` (
   `id` int NOT NULL AUTO_INCREMENT,
   `user_id` int NOT NULL,
@@ -53,4 +61,18 @@ CREATE TABLE IF NOT EXISTS `jos_comprofiler` (
   `cb_achternaam` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `jos_comprofiler_fields` (
+  `fieldid` int NOT NULL AUTO_INCREMENT,
+  `name` varchar(50) NOT NULL DEFAULT '',
+  `params` mediumtext,
+  PRIMARY KEY (`fieldid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `jos_comprofiler_plugin` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `element` varchar(100) NOT NULL DEFAULT '',
+  `params` mediumtext,
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+namespace Tazzios\LdapSync;
+
+use Throwable;
+
 /*
  * Joomla / Community Builder LDAP sync (cronjob)
  *
@@ -12,8 +16,9 @@ declare(strict_types=1);
  * Vereist: PHP 8.2+, ext-ldap, ext-mysqli.
  * Geschreven voor het schema van Joomla 4/5/6 en Community Builder 2.x.
  *
- * Gebruik: php sync.php [--dry-run] [--check-config] [pad/naar/config.php]
+ * Gebruik: php sync.php [--dry-run] [--details] [--check-config] [pad/naar/config.php]
  *   --dry-run       toont wat er zou gebeuren, schrijft niets naar de database
+ *   --details       zet bij elke wijziging de oude en nieuwe waarde in het log (persoonsgegevens)
  *   --check-config  controleert de configuratie en of de CB kolommen bestaan
  */
 
@@ -23,6 +28,7 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 $args = array_slice($argv ?? [], 1);
 $dryRun = in_array('--dry-run', $args, true);
+$details = in_array('--details', $args, true);
 $checkOnly = in_array('--check-config', $args, true);
 $positional = array_values(array_filter($args, fn($a) => !str_starts_with($a, '--')));
 $configFile = $positional[0] ?? __DIR__ . '/config.php';
@@ -48,7 +54,7 @@ if ($checkOnly) {
         exit(1);
     }
     if ($missing) {
-        fwrite(STDERR, 'Kolommen uit field_map bestaan niet in de CB tabel: ' . implode(', ', $missing) . "\n");
+        fwrite(STDERR, msg('MISSING_COLUMNS', implode(', ', $missing)) . "\n");
         exit(1);
     }
     out('Configuratie is in orde en de CB kolommen bestaan');
@@ -63,15 +69,16 @@ if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
 }
 
 try {
-    $ldap = new Ldap($config['ldap']['uri'], $config['ldap']['user'], $config['ldap']['password'], $config['ldap']['ca_cert'] ?? '');
+    $log = new RunLog(out(...));
+    $ldap = new Ldap($config['ldap']['uri'], $config['ldap']['user'], $config['ldap']['password'], $config['ldap']['ca_cert'] ?? '', $log);
     $db = new JoomlaDb($config['db']);
 
-    $exitCode = (new Sync($ldap, $db, $config, 'out', $dryRun))->run();
+    $exitCode = (new Sync($ldap, $db, $config, $log, $dryRun, $details))->run();
 
     $ldap->close();
     $db->close();
 } catch (Throwable $e) {
-    out('FOUT: ' . $e->getMessage());
+    out(msg('ERROR', $e->getMessage()));
     exit(1);
 }
 

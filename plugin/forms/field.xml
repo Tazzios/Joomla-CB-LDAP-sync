@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form addfieldprefix="Tazzios\Plugin\Task\CbLdapSync\Field">
+    <field name="column" type="cbcolumn" label="PLG_TASK_CBLDAPSYNC_FIELD_COLUMN" filter="raw" required="true">
+        <option value="">JSELECT</option>
+    </field>
+    <field name="attribute" type="text" label="PLG_TASK_CBLDAPSYNC_FIELD_ATTRIBUTE" hint="department" filter="raw" showon="column!:avatar"/>
+    <field name="avatar_source" type="list" label="PLG_TASK_CBLDAPSYNC_AVATAR_SOURCE" description="PLG_TASK_CBLDAPSYNC_AVATAR_SOURCE_DESC" default="ldap" showon="column:avatar">
+        <option value="ldap">PLG_TASK_CBLDAPSYNC_AVATAR_LDAP</option>
+        <option value="file">PLG_TASK_CBLDAPSYNC_AVATAR_FILE</option>
+    </field>
+    <field name="avatar_attribute" type="text" label="PLG_TASK_CBLDAPSYNC_FIELD_ATTRIBUTE" description="PLG_TASK_CBLDAPSYNC_AVATAR_ATTRIBUTE_DESC" default="thumbnailPhoto" filter="raw" showon="column:avatar[AND]avatar_source:ldap"/>
+    <field name="avatar_ext" type="text" label="PLG_TASK_CBLDAPSYNC_AVATAR_EXT" description="PLG_TASK_CBLDAPSYNC_AVATAR_EXT_DESC" default=".png" filter="raw" showon="column:avatar[AND]avatar_source:file"/>
+    <field name="steps" type="collapsiblesubform" label="PLG_TASK_CBLDAPSYNC_FIELD_STEPS" description="PLG_TASK_CBLDAPSYNC_FIELD_STEPS_DESC" multiple="true" formsource="/plugins/task/cbldapsync/forms/step.xml" showon="column!:avatar"/>
+    <field name="default" type="text" label="PLG_TASK_CBLDAPSYNC_FIELD_DEFAULT" description="PLG_TASK_CBLDAPSYNC_FIELD_DEFAULT_DESC" filter="raw" showon="column!:avatar"/>
+</form>

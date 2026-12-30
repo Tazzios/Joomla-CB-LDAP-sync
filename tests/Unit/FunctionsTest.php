@@ -1,7 +1,10 @@
 <?php
 declare(strict_types=1);
 
+namespace Tazzios\LdapSync;
+
 use PHPUnit\Framework\Attributes\DataProvider;
+use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 
 final class FunctionsTest extends TestCase
@@ -62,7 +65,7 @@ final class FunctionsTest extends TestCase
             'middlename' => [0 => 'van'],
             'sn' => [0 => "O'Brien"],
         ];
-        $fields = cbFields($entry, 'zobrien', ['field_map' => $this->map(), 'avatar_dir' => '/x'], fn() => false);
+        $fields = cbFields($entry, ['field_map' => $this->map()]);
 
         $this->assertSame('234', $fields['cb_telnrkort']);
         $this->assertSame('Mdw. ICT', $fields['cb_functiebenaming']);
@@ -70,27 +73,41 @@ final class FunctionsTest extends TestCase
         $this->assertSame("O'Brien", $fields['cb_achternaam']);
         $this->assertSame('abc', $fields['cb_Data']);
         $this->assertSame('ICT', $fields['cb_afdeling']);
-        $this->assertNull($fields['avatar']);
-        $this->assertSame(0, $fields['avatarapproved']);
     }
 
-    public function testCbFieldsOnlyContainsConfiguredColumnsAndAvatar(): void
+    public function testCbFieldsOnlyContainsConfiguredColumns(): void
     {
-        $fields = cbFields(['department' => [0 => 'ICT']], 'x', ['field_map' => ['site_dept' => 'department']], fn() => false);
-        $this->assertSame(['site_dept', 'avatar', 'avatarapproved'], array_keys($fields));
-        $this->assertSame([], array_diff(array_keys(cbFields([], 'x', [], fn() => false)), ['avatar', 'avatarapproved']));
+        $this->assertSame(['site_dept' => 'ICT'], cbFields(['department' => [0 => 'ICT']], ['field_map' => ['site_dept' => 'department']]));
+        $this->assertSame([], cbFields([], []));
     }
 
-    public function testCbFieldsAvatarPresent(): void
+    public function testAvatarSizes(): void
     {
-        $seen = null;
-        $fields = cbFields([], 'jan', ['avatar_dir' => '/img/', 'avatar_ext' => '.png'], function (string $p) use (&$seen) {
-            $seen = $p;
-            return true;
-        });
-        $this->assertSame('jan.png', $fields['avatar']);
-        $this->assertSame(1, $fields['avatarapproved']);
-        $this->assertSame('/img' . DIRECTORY_SEPARATOR . 'jan.png', $seen);
+        $config = '{"avatarWidth":"200","avatarHeight":"500","thumbWidth":"60","thumbHeight":"86"}';
+        // Niet opgeslagen in het veld: de standaard van het veld, niet de algemene configuratie
+        $this->assertSame(['large' => [160, 160], 'thumb' => [80, 80]], avatarSizes('{}', $config));
+        $this->assertSame(
+            ['large' => [300, 500], 'thumb' => [60, 80]],
+            avatarSizes('{"avatarWidth":300,"avatarHeight":"","thumbWidth":"","thumbHeight":"0"}', $config)
+        );
+        $this->assertSame(['large' => [160, 160], 'thumb' => [80, 80]], avatarSizes('', 'kapot'));
+    }
+
+    public function testOrphansAreValidated(): void
+    {
+        $c = $this->validConfig();
+        $this->assertSame([], validateConfig($c + ['orphans' => ['action' => 'delete', 'days' => 30]]));
+        $this->assertCount(1, validateConfig($c + ['orphans' => ['action' => 'delete', 'days' => 0]]));
+        $this->assertCount(1, validateConfig($c + ['orphans' => ['action' => 'weg', 'days' => 30]]));
+    }
+
+    public function testAvatarModeIsValidated(): void
+    {
+        $c = $this->validConfig();
+        $c['avatar_dir'] = '/bestaat/niet';
+        $this->assertContains('avatar_dir bestaat niet', validateConfig(['avatar_mode' => 'ldap'] + $c));
+        $this->assertSame([], validateConfig(['avatar_mode' => 'none'] + $c));
+        $this->assertStringContainsString('avatar_mode', implode(validateConfig(['avatar_mode' => 'x'] + $c)));
     }
 
     #[DataProvider('fieldProvider')]
@@ -218,5 +235,51 @@ final class FunctionsTest extends TestCase
         $c = require __DIR__ . '/../../config.sample.php';
         $c['avatar_dir'] = sys_get_temp_dir();
         $this->assertSame([], validateConfig($c));
+    }
+
+    #[DataProvider('steps')]
+    public function testApplyStep(string $in, array $step, string $expected): void
+    {
+        $this->assertSame($expected, applyStep($in, $step));
+    }
+
+    public static function steps(): array
+    {
+        return [
+            'tekst'          => ['medewerker ICT', ['action' => 'replace', 'search' => 'medewerker ', 'replacement' => 'Mdw. '], 'Mdw. ICT'],
+            'geen regex'     => ['a.b', ['action' => 'replace', 'search' => '.', 'replacement' => '-'], 'a-b'],
+            'eerste'         => ['Zoë Müller', ['action' => 'first', 'count' => 3], 'Zoë'],
+            'laatste'        => ['070-3611234', ['action' => 'last', 'count' => 3], '234'],
+            'kort'           => ['12', ['action' => 'last', 'count' => 3], '12'],
+            'hoofdletters'   => ['zoë', ['action' => 'upper'], 'ZOË'],
+            'kleine letters' => ['ZOË', ['action' => 'lower'], 'zoë'],
+            'regex'          => ['+31 70/361', ['action' => 'regex', 'search' => '^\+31\s*(\d+)/', 'replacement' => '0$1-'], '070-361'],
+            'regex unicode'  => ['Müller~#/', ['action' => 'regex', 'search' => '[^\p{L}]+', 'replacement' => ''], 'Müller'],
+        ];
+    }
+
+    public function testStepsRunInOrderAndKeepDefault(): void
+    {
+        $spec = normalizeFieldMap(['x' => ['attribute' => 'title', 'default' => '-', 'steps' => [
+            ['action' => 'upper'],
+            ['action' => 'replace', 'search' => 'ict', 'replacement' => 'mag niet'],
+            ['action' => 'last', 'count' => 3],
+        ]]])['x'];
+        $this->assertSame('ICT', fieldValue(['title' => [0 => 'afd ict']], $spec));
+        $this->assertSame('-', fieldValue([], $spec));
+    }
+
+    public function testInvalidStepsAreReported(): void
+    {
+        $config = ['field_map' => ['cb_x' => ['attribute' => 'title', 'steps' => [
+            ['action' => 'regex', 'search' => '('],
+            ['action' => 'last', 'count' => 0],
+            ['action' => 'replace', 'search' => ''],
+            ['action' => 'eval'],
+            ['action' => 'upper'],
+        ]]]];
+        $errors = array_values(preg_grep('/bewerking/', validateConfig($config, false)));
+        $this->assertCount(4, $errors);
+        $this->assertStringContainsString("bewerking 1: ongeldige regex '('", $errors[0]);
     }
 }

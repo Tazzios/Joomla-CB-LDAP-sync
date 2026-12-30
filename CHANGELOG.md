@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Joomla plugin (`plugin/`, package via `php build.php`) that runs the sync as a Joomla Scheduled Task, with the settings in the admin. For Joomla 5.2+ and 6.
+- Users to delete (`deleted_sources`): users in these sources are permanently deleted from Joomla and CB. Empty by default. Super Users and users that are also in an active source are never deleted.
+- Orphans (`orphans`): disable or delete users that were not active in LDAP and did not log in for a number of days, with excluded groups and usernames. Off by default.
+- The plugin creates, updates, disables and deletes users through the Joomla API, so other extensions are told about it and Community Builder cleans up the profile of a deleted user. Joomla refuses users without a valid, unique e-mail address; they are reported in the log, also in a test run. No welcome e-mail is sent. `sync.php` still works directly in the database.
+- Plugin: field mapping with a list of the existing CB fields and transformations per field (replace text, keep first or last characters, upper or lower case, regex).
+- Plugin: export and import of the field mapping as a JSON file.
+- GitHub workflows for tests, releases and offering an update; the plugin gets updates through the Joomla updater.
+- Tests against a real LDAP server (OpenLDAP) and in a clean Joomla 5 and 6, and of `sync.php` as a whole.
+- `avatar_mode`: leave avatars alone (`none`), use a file (`file`) or the photo from LDAP (`ldap`). The small version that Community Builder shows in lists is now created too.
+
+### Changed
+- `lastupdatedate` only changes if something about the user changes, no longer on every run.
+- The log starts with the settings of the run and ends with a summary with counts. Every change is listed; unchanged users are only counted.
+- A test run only reports users that would really change.
+- Optional: old and new values of every change in the log ("Log the changes" in the task, `--details` for `sync.php`). Off by default, because the log then contains personal data.
+- The plugin writes the log in the default language of the site (English or Dutch).
+- Users without a photo file keep their current avatar, such as one they uploaded themselves. Before, the sync cleared it on every run, so Community Builder showed its default photo.
+- The code in `src/` now has the namespace `Tazzios\LdapSync`, so it cannot clash with other code inside Joomla. The use of `sync.php` and `config.php` is unchanged.
+
 ## [2.0.0] - 2026-12-01
 
 Rewrite for PHP 8.2+ and Joomla 4/5/6 with Community Builder 2.x. The previous script is available as release v1.2.0.

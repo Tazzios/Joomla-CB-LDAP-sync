@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form>
+    <field name="action" type="list" label="PLG_TASK_CBLDAPSYNC_STEP_ACTION" default="replace">
+        <option value="replace">PLG_TASK_CBLDAPSYNC_STEP_REPLACE</option>
+        <option value="first">PLG_TASK_CBLDAPSYNC_STEP_FIRST</option>
+        <option value="last">PLG_TASK_CBLDAPSYNC_STEP_LAST</option>
+        <option value="upper">PLG_TASK_CBLDAPSYNC_STEP_UPPER</option>
+        <option value="lower">PLG_TASK_CBLDAPSYNC_STEP_LOWER</option>
+        <option value="regex">PLG_TASK_CBLDAPSYNC_STEP_REGEX</option>
+    </field>
+    <field name="search" type="text" label="PLG_TASK_CBLDAPSYNC_STEP_SEARCH" description="PLG_TASK_CBLDAPSYNC_STEP_SEARCH_DESC" filter="raw" showon="action:replace"/>
+    <field name="replacement" type="text" label="PLG_TASK_CBLDAPSYNC_STEP_REPLACEMENT" filter="raw" showon="action:replace"/>
+    <field name="count" type="number" label="PLG_TASK_CBLDAPSYNC_STEP_COUNT" min="1" default="3" filter="integer" showon="action:first,last"/>
+    <field name="pattern" type="text" label="PLG_TASK_CBLDAPSYNC_STEP_PATTERN" description="PLG_TASK_CBLDAPSYNC_STEP_PATTERN_DESC" hint="^(\d+)-.*$" filter="raw" showon="action:regex"/>
+    <field name="pattern_replacement" type="text" label="PLG_TASK_CBLDAPSYNC_STEP_REPLACEMENT" description="PLG_TASK_CBLDAPSYNC_STEP_PATTERN_REPLACEMENT_DESC" hint="$1" filter="raw" showon="action:regex"/>
+</form>

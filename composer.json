@@ -9,14 +9,23 @@
         "ext-mysqli": "*"
     },
     "require-dev": {
+        "joomla/database": "^3.0 || ^4.0",
         "phpunit/phpunit": "^11.5"
     },
     "autoload": {
-        "files": ["src/bootstrap.php"]
+        "files": [
+            "src/bootstrap.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tazzios\\Plugin\\Task\\CbLdapSync\\": "plugin/src/"
+        }
     },
     "scripts": {
         "test": "phpunit --testsuite unit",
-        "test:integration": "phpunit --testsuite integration"
+        "test:integration": "phpunit --testsuite integration",
+        "build": "@php build.php"
     },
     "config": {
         "platform-check": false

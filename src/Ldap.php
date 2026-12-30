@@ -1,26 +1,35 @@
 <?php
 declare(strict_types=1);
 
+namespace Tazzios\LdapSync;
+
+use InvalidArgumentException;
+use RuntimeException;
+
 final class Ldap implements UserDirectory
 {
     /** @var \LDAP\Connection */
     private $conn;
+    /** @var callable(string, string):void */
+    private $log;
 
-    public function __construct(string $uri, string $user, string $password, string $caCert = '')
+    /** @param (callable(string, string):void)|null $log voor waarschuwingen (tekst, niveau); standaard out() */
+    public function __construct(string $uri, string $user, string $password, string $caCert = '', ?callable $log = null)
     {
+        $this->log = $log ?? out(...);
         if ($caCert !== '') {
             ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $caCert);
         }
         // Alleen een URI (bv. ldaps://server:636); de losse poortparameter is deprecated
         $conn = ldap_connect($uri);
         if ($conn === false) {
-            throw new RuntimeException("Ongeldige LDAP URI: $uri");
+            throw new RuntimeException(msg('LDAP_URI_INVALID', $uri));
         }
         ldap_set_option($conn, LDAP_OPT_PROTOCOL_VERSION, 3);
         ldap_set_option($conn, LDAP_OPT_REFERRALS, 0);
         ldap_set_option($conn, LDAP_OPT_NETWORK_TIMEOUT, 10);
         if (!@ldap_bind($conn, $user, $password)) {
-            throw new RuntimeException('LDAP bind mislukt: ' . ldap_error($conn));
+            throw new RuntimeException(msg('LDAP_BIND', ldap_error($conn)));
         }
         $this->conn = $conn;
     }
@@ -45,7 +54,7 @@ final class Ldap implements UserDirectory
                 fn(string $member) => $this->read($member, $attributes),
                 $this->groupMembers($dn)
             ))),
-            default  => throw new InvalidArgumentException("Ongeldig type '$type', gebruik o, c of g"),
+            default  => throw new InvalidArgumentException(msg('LDAP_TYPE', $type)),
         };
     }
 
@@ -54,7 +63,7 @@ final class Ldap implements UserDirectory
     {
         $result = @ldap_read($this->conn, $dn, '(objectClass=*)', $attributes);
         if ($result === false) {
-            out("Waarschuwing: kan $dn niet lezen: " . ldap_error($this->conn));
+            ($this->log)(msg('LDAP_READ', $dn, ldap_error($this->conn)), 'warning');
             return null;
         }
         $entries = ldap_get_entries($this->conn, $result);
@@ -74,13 +83,13 @@ final class Ldap implements UserDirectory
             ]];
             $result = @ldap_search($this->conn, $base, $filter, $attributes, 0, -1, -1, LDAP_DEREF_NEVER, $controls);
             if ($result === false) {
-                throw new RuntimeException("LDAP zoeken in $base mislukt: " . ldap_error($this->conn));
+                throw new RuntimeException(msg('LDAP_SEARCH', $base, ldap_error($this->conn)));
             }
             $errcode = $matcheddn = $errmsg = $referrals = null;
             $respControls = [];
             ldap_parse_result($this->conn, $result, $errcode, $matcheddn, $errmsg, $referrals, $respControls);
             if ($errcode !== 0) {
-                throw new RuntimeException("LDAP zoeken in $base mislukt: $errmsg");
+                throw new RuntimeException(msg('LDAP_SEARCH', $base, (string) $errmsg));
             }
 
             $entries = ldap_get_entries($this->conn, $result);
@@ -103,7 +112,7 @@ final class Ldap implements UserDirectory
             $end = $start + $rangeSize - 1;
             $result = @ldap_read($this->conn, $groupDn, '(objectClass=*)', ["member;range=$start-$end"]);
             if ($result === false) {
-                throw new RuntimeException("LDAP groep $groupDn lezen mislukt: " . ldap_error($this->conn));
+                throw new RuntimeException(msg('LDAP_GROUP', $groupDn, ldap_error($this->conn)));
             }
             $entry = ldap_get_entries($this->conn, $result)[0] ?? [];
 

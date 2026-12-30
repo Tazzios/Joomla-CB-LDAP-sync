@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+namespace Tazzios\LdapSync;
+
+use InvalidArgumentException;
+use RuntimeException;
+
 /** Schrijft een regel naar de uitvoer (tekst op CLI, HTML in de browser). */
 function out(string $msg): void
 {
@@ -32,9 +37,10 @@ const REQUIRED_LDAP_ATTRIBUTES = ['samaccountname', 'useraccountcontrol', 'name'
  *   attribute  LDAP attribuut (verplicht)
  *   transform  'last:N', 'first:N', 'lower' of 'upper' (een tekst of een lijst, in volgorde)
  *   replace    ['zoek' => 'vervang', ...] tekstvervanging
+ *   steps      bewerkingen in volgorde, na replace en transform (zie stepError); zo levert de plugin ze aan
  *   default    waarde als het attribuut leeg of afwezig is
  *
- * @return array<string, array{attribute:string, transforms:string[], replace:array<string,string>, default:string}>
+ * @return array<string, array{attribute:string, transforms:string[], replace:array<string,string>, steps:list<array>, default:string}>
  */
 function normalizeFieldMap(array $map): array
 {
@@ -48,6 +54,7 @@ function normalizeFieldMap(array $map): array
             'attribute'  => (string) ($spec['attribute'] ?? ''),
             'transforms' => is_array($transforms) ? array_values($transforms) : [(string) $transforms],
             'replace'    => (array) ($spec['replace'] ?? []),
+            'steps'      => array_values((array) ($spec['steps'] ?? [])),
             'default'    => (string) ($spec['default'] ?? ''),
         ];
     }
@@ -64,7 +71,7 @@ function isValidTransform(string $transform): bool
 function applyTransform(string $value, string $transform): string
 {
     if (!isValidTransform($transform)) {
-        throw new InvalidArgumentException("Onbekende transformatie '$transform'");
+        throw new InvalidArgumentException(msg('TRANSFORM_UNKNOWN', $transform));
     }
     if ($transform === 'lower') {
         return mb_strtolower($value);
@@ -74,6 +81,47 @@ function applyTransform(string $value, string $transform): string
     }
     [$kind, $n] = explode(':', $transform);
     return $kind === 'last' ? mb_substr($value, -(int) $n) : mb_substr($value, 0, (int) $n);
+}
+
+/** Regex zoals de gebruiker hem invult, zonder scheidingstekens; \x01 komt daar nooit in voor. */
+function regexPattern(string $pattern): string
+{
+    return "\x01$pattern\x01u";
+}
+
+/**
+ * Controleert een bewerking: ['action' => ..., en dan 'search' + 'replacement' (replace, regex) of 'count' (first, last)].
+ * @return string foutmelding (leeg = goed)
+ */
+function stepError(array $step): string
+{
+    $action = $step['action'] ?? '';
+    $search = (string) ($step['search'] ?? '');
+    return match ($action) {
+        'upper', 'lower' => '',
+        'first', 'last'  => (int) ($step['count'] ?? 0) >= 1 ? '' : msg('STEP_COUNT'),
+        'replace'        => $search !== '' ? '' : msg('STEP_SEARCH'),
+        'regex'          => $search !== '' && @preg_match(regexPattern($search), '') !== false ? '' : msg('STEP_REGEX', $search),
+        default          => msg('STEP_UNKNOWN', $action),
+    };
+}
+
+/** Voert een bewerking uit. */
+function applyStep(string $value, array $step): string
+{
+    $error = stepError($step);
+    if ($error !== '') {
+        throw new InvalidArgumentException($error);
+    }
+    $replacement = (string) ($step['replacement'] ?? '');
+    return match ($step['action']) {
+        'upper'         => mb_strtoupper($value),
+        'lower'         => mb_strtolower($value),
+        'first', 'last' => applyTransform($value, $step['action'] . ':' . (int) $step['count']),
+        'replace'       => trim(str_replace($step['search'], $replacement, $value)),
+        'regex'         => trim(preg_replace(regexPattern($step['search']), $replacement, $value)
+            ?? throw new RuntimeException(msg('REGEX_FAILED', preg_last_error_msg()))),
+    };
 }
 
 /** Waarde voor een veld uit een LDAP entry, met vervangingen en transformaties. */
@@ -86,30 +134,76 @@ function fieldValue(array $entry, array $spec): string
     foreach ($spec['transforms'] as $transform) {
         $value = applyTransform($value, $transform);
     }
+    foreach ($spec['steps'] as $step) {
+        $value = applyStep($value, $step);
+    }
     return $value === '' ? $spec['default'] : $value;
 }
 
 /**
- * Zet een LDAP entry om naar CB kolommen volgens field_map, plus de avatar.
+ * Zet een LDAP entry om naar CB kolommen volgens field_map.
  *
- * @param (callable(string):bool)|null $fileExists
- * @return array<string, string|int|null>
+ * @return array<string, string>
  */
-function cbFields(array $entry, string $username, array $config, ?callable $fileExists = null): array
+function cbFields(array $entry, array $config): array
 {
-    $fileExists ??= 'is_file';
-
     $fields = [];
     foreach (normalizeFieldMap($config['field_map'] ?? []) as $column => $spec) {
         $fields[$column] = fieldValue($entry, $spec);
     }
-
-    $avatarFile = $username . ($config['avatar_ext'] ?? '.png');
-    $hasAvatar = $fileExists(rtrim($config['avatar_dir'] ?? '', '/\\') . DIRECTORY_SEPARATOR . $avatarFile);
-    $fields['avatar'] = $hasAvatar ? $avatarFile : null;
-    $fields['avatarapproved'] = $hasAvatar ? 1 : 0;
-
     return $fields;
+}
+
+/** Waar de avatar vandaan komt: 'none' (niet aanpassen), 'file' (<gebruikersnaam><avatar_ext> in avatar_dir) of 'ldap'. */
+function avatarMode(array $config): string
+{
+    return (string) ($config['avatar_mode'] ?? 'file');
+}
+
+/**
+ * Afmetingen die Community Builder bij een upload gebruikt: eerst de instelling van het veld avatar
+ * (niet opgeslagen = 160 x 160 en 80 x 80), en als die leeg is de algemene CB configuratie.
+ *
+ * @param string $fieldParams  JSON uit comprofiler_fields
+ * @param string $configParams JSON uit comprofiler_plugin (cb.core)
+ * @return array{large: array{int, int}, thumb: array{int, int}} maximale breedte en hoogte
+ */
+function avatarSizes(string $fieldParams, string $configParams): array
+{
+    $field  = json_decode($fieldParams, true);
+    $config = json_decode($configParams, true);
+    $size = function (string $name, int $default) use ($field, $config): int {
+        $value = $field[$name] ?? $default;
+        if ($value === '') {
+            $value = $config[$name] ?? $default;
+        }
+        return (int) $value > 0 ? (int) $value : $default;
+    };
+    return [
+        'large' => [$size('avatarWidth', 160), $size('avatarHeight', 160)],
+        'thumb' => [$size('thumbWidth', 80), $size('thumbHeight', 80)],
+    ];
+}
+
+/** LDAP attribuut met de foto, voor avatar_mode 'ldap'. */
+function avatarAttribute(array $config): string
+{
+    return (string) ($config['avatar_attribute'] ?? '') ?: 'thumbnailPhoto';
+}
+
+/**
+ * Wat er gebeurt met gebruikers die niet meer actief in LDAP staan en niet meer inloggen.
+ * @return array{action: string, days: int, exclude_groups: int[], exclude_users: string[]}
+ */
+function orphanConfig(array $config): array
+{
+    $orphans = (array) ($config['orphans'] ?? []);
+    return [
+        'action'         => (string) ($orphans['action'] ?? 'none'),
+        'days'           => (int) ($orphans['days'] ?? 0),
+        'exclude_groups' => array_map('intval', array_values((array) ($orphans['exclude_groups'] ?? []))),
+        'exclude_users'  => array_map('strval', array_values((array) ($orphans['exclude_users'] ?? []))),
+    ];
 }
 
 /** LDAP attributen die we ophalen: de vaste plus die uit field_map (kleine letters). */
@@ -124,65 +218,90 @@ function ldapAttributes(array $config): array
 
 /**
  * Controleert de configuratie.
+ * @param bool $withDb false als Joomla de databaseverbinding levert (plugin)
  * @return string[] foutmeldingen (leeg = goed)
  */
-function validateConfig(array $config): array
+function validateConfig(array $config, bool $withDb = true): array
 {
     $errors = [];
-    foreach (['ldap.uri', 'ldap.user', 'ldap.password', 'db.host', 'db.user', 'db.name', 'db.prefix'] as $key) {
+    $required = ['ldap.uri', 'ldap.user', 'ldap.password'];
+    if ($withDb) {
+        array_push($required, 'db.host', 'db.user', 'db.name', 'db.prefix');
+    }
+    foreach ($required as $key) {
         [$a, $b] = explode('.', $key);
         if (!isset($config[$a][$b]) || !is_string($config[$a][$b]) || $config[$a][$b] === '') {
-            $errors[] = "$key ontbreekt";
+            $errors[] = msg('CFG_MISSING', $key);
         }
     }
     if (isset($config['ldap']['uri']) && !preg_match('#^ldaps?://#i', (string) $config['ldap']['uri'])) {
-        $errors[] = 'ldap.uri moet beginnen met ldap:// of ldaps://';
+        $errors[] = msg('CFG_URI');
     }
     if (isset($config['db']['prefix']) && !preg_match('/^[A-Za-z0-9_]+_$/', (string) $config['db']['prefix'])) {
-        $errors[] = 'db.prefix moet eindigen op een underscore, bv. jos_';
+        $errors[] = msg('CFG_PREFIX');
     }
     if (empty($config['sources']) || !is_array($config['sources'])) {
-        $errors[] = 'sources is leeg';
+        $errors[] = msg('CFG_NO_SOURCES');
     }
-    foreach (array_merge($config['sources'] ?? [], $config['disabled_sources'] ?? []) as $n => $source) {
+    foreach (array_merge($config['sources'] ?? [], $config['disabled_sources'] ?? [], $config['deleted_sources'] ?? []) as $n => $source) {
         if (empty($source['dn'])) {
-            $errors[] = "bron $n heeft geen dn";
+            $errors[] = msg('CFG_SOURCE_DN', $n);
         }
         if (!in_array($source['type'] ?? 'o', ['o', 'c', 'g'], true)) {
-            $errors[] = "bron $n heeft een ongeldig type (o, c of g)";
+            $errors[] = msg('CFG_SOURCE_TYPE', $n);
         }
     }
     foreach (($config['field_map'] ?? []) as $column => $spec) {
         $column = (string) $column;
         if (!preg_match('/^[A-Za-z0-9_]+$/', $column)) {
-            $errors[] = "field_map: ongeldige kolomnaam '$column'";
+            $errors[] = msg('CFG_COLUMN_NAME', $column);
             continue;
         }
         if (in_array(strtolower($column), RESERVED_CB_COLUMNS, true)) {
-            $errors[] = "field_map: kolom '$column' wordt door het script zelf beheerd";
+            $errors[] = msg('CFG_RESERVED', $column);
         }
         if (!is_string($spec) && !is_array($spec)) {
-            $errors[] = "field_map: '$column' moet een attribuut of een lijst met opties zijn";
+            $errors[] = msg('CFG_SPEC', $column);
             continue;
         }
         $n = normalizeFieldMap([$column => $spec])[$column];
         if ($n['attribute'] === '') {
-            $errors[] = "field_map: '$column' heeft geen attribute";
+            $errors[] = msg('CFG_NO_ATTRIBUTE', $column);
         }
         foreach ($n['transforms'] as $t) {
             if (!isValidTransform($t)) {
-                $errors[] = "field_map: '$column' heeft een ongeldige transform '$t' (last:N, first:N, lower, upper)";
+                $errors[] = msg('CFG_TRANSFORM', $column, $t);
+            }
+        }
+        foreach ($n['steps'] as $i => $step) {
+            $error = is_array($step) ? stepError($step) : msg('STEP_INVALID');
+            if ($error !== '') {
+                $errors[] = msg('CFG_STEP', $column, $i + 1, $error);
             }
         }
         foreach ($n['replace'] as $from => $to) {
             if ($from === '' || !is_string($to)) {
-                $errors[] = "field_map: '$column' heeft een ongeldige replace";
+                $errors[] = msg('CFG_REPLACE', $column);
                 break;
             }
         }
     }
-    if (!isset($config['avatar_dir']) || !is_dir((string) $config['avatar_dir'])) {
-        $errors[] = 'avatar_dir bestaat niet';
+    $orphans = orphanConfig($config);
+    if (!in_array($orphans['action'], ['none', 'disable', 'delete'], true)) {
+        $errors[] = msg('CFG_ORPHANS', $orphans['action']);
+    } elseif ($orphans['action'] !== 'none' && $orphans['days'] < 1) {
+        $errors[] = msg('CFG_ORPHAN_DAYS');
+    }
+    $avatarMode = avatarMode($config);
+    if (!in_array($avatarMode, ['none', 'file', 'ldap'], true)) {
+        $errors[] = msg('CFG_AVATAR_MODE', $avatarMode);
+    } elseif ($avatarMode !== 'none' && !is_dir((string) ($config['avatar_dir'] ?? ''))) {
+        $errors[] = msg('CFG_AVATAR_DIR');
+    } elseif ($avatarMode === 'ldap' && !is_writable((string) $config['avatar_dir'])) {
+        $errors[] = msg('CFG_AVATAR_DIR_WRITE');
+    }
+    if ($avatarMode === 'ldap' && !extension_loaded('gd')) {
+        $errors[] = msg('CFG_AVATAR_GD');
     }
     return $errors;
 }

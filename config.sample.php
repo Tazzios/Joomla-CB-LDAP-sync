@@ -25,6 +25,21 @@ return [
         ['dn' => 'OU=Accounts Disabled,DC=DCEXAMPLE,DC=DCEXAMPLE', 'type' => 'o'],
     ],
 
+    // Bronnen waarvan de gebruikers definitief uit Joomla en CB verwijderd worden (niet terug te draaien).
+    // Super Users en gebruikers die ook in 'sources' staan worden nooit verwijderd.
+    'deleted_sources' => [
+        // ['dn' => 'OU=Accounts Deleted,DC=DCEXAMPLE,DC=DCEXAMPLE', 'type' => 'o'],
+    ],
+
+    // Gebruikers die de sync kent, maar die 'days' dagen niet actief in LDAP stonden én niet hebben ingelogd.
+    // Super Users en accounts die nooit via de sync zijn gekomen blijven altijd staan.
+    'orphans' => [
+        'action'         => 'none',  // none, disable (uitschakelen) of delete (definitief verwijderen)
+        'days'           => 90,
+        'exclude_groups' => [],      // id's van Joomla groepen
+        'exclude_users'  => [],      // gebruikersnamen
+    ],
+
     'db' => [
         'host'     => '127.0.0.1',
         'port'     => 3306,
@@ -55,7 +70,7 @@ return [
      *     'default'   => '',         // als het attribuut leeg of afwezig is
      * ]
      *
-     * Naam, e-mail en avatar worden altijd door het script gezet (niet hier).
+     * Naam en e-mail worden altijd door het script gezet (niet hier).
      */
     'field_map' => [
         'firstname'            => 'givenname',
@@ -73,6 +88,13 @@ return [
         'cb_Data'              => 'Custom-data',
     ],
 
+    /*
+     * Avatar: 'none' = niet aanpassen, 'file' = <gebruikersnaam><avatar_ext> in avatar_dir,
+     * 'ldap' = foto uit avatar_attribute (vereist ext-gd en schrijfrechten op avatar_dir).
+     * Gebruikers zonder foto houden hun huidige avatar.
+     */
+    'avatar_mode' => 'file',
+    'avatar_attribute' => 'thumbnailPhoto',
     // Map met avatars (images/comprofiler van de Joomla site), met afsluitende slash
     'avatar_dir' => '/var/www/joomla/images/comprofiler/',
     'avatar_ext' => '.png',

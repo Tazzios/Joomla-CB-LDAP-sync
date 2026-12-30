@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form>
+    <field name="dn" type="text" label="PLG_TASK_CBLDAPSYNC_SOURCE_DN" hint="OU=Medewerkers,DC=example,DC=local" filter="raw" required="true"/>
+    <field name="type" type="list" label="PLG_TASK_CBLDAPSYNC_SOURCE_TYPE" default="o">
+        <option value="o">PLG_TASK_CBLDAPSYNC_SOURCE_OU</option>
+        <option value="c">PLG_TASK_CBLDAPSYNC_SOURCE_CONTAINER</option>
+        <option value="g">PLG_TASK_CBLDAPSYNC_SOURCE_GROUP</option>
+    </field>
+</form>

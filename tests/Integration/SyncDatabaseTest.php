@@ -1,91 +1,30 @@
 <?php
 declare(strict_types=1);
 
-use PHPUnit\Framework\TestCase;
+namespace Tazzios\LdapSync;
 
+use RuntimeException;
+
+require_once __DIR__ . '/DatabaseTestCase.php';
 require_once __DIR__ . '/../Unit/FakeDirectory.php';
 
-/**
- * Draait Sync met de echte JoomlaDb tegen MariaDB/MySQL met het Joomla 6 schema.
- * Omgevingsvariabelen: TEST_DB_HOST (standaard 127.0.0.1), TEST_DB_PORT (33306),
- * TEST_DB_USER (root), TEST_DB_PASSWORD (test), TEST_DB_NAME (joomla_test).
- * Zonder database worden de tests overgeslagen.
- */
-final class SyncDatabaseTest extends TestCase
+/** Draait Sync met de echte JoomlaDb tegen MariaDB/MySQL. */
+class SyncDatabaseTest extends DatabaseTestCase
 {
-    private static ?mysqli $db = null;
-    private array $cfg;
     private array $log = [];
+    private bool $details = false;
 
-    public static function setUpBeforeClass(): void
+    /** De opslag die getest wordt; JoomlaStoreTest vervangt deze door die van de plugin. */
+    protected function store(): UserStore
     {
-        mysqli_report(MYSQLI_REPORT_OFF);
-        $db = @new mysqli(
-            getenv('TEST_DB_HOST') ?: '127.0.0.1',
-            getenv('TEST_DB_USER') ?: 'root',
-            getenv('TEST_DB_PASSWORD') ?: 'test',
-            getenv('TEST_DB_NAME') ?: 'joomla_test',
-            (int) (getenv('TEST_DB_PORT') ?: 33306)
-        );
-        if ($db->connect_errno) {
-            return;
-        }
-        $db->set_charset('utf8mb4');
-        $db->query('SET FOREIGN_KEY_CHECKS=0');
-        foreach (['users', 'user_usergroup_map', 'comprofiler'] as $t) {
-            $db->query("DROP TABLE IF EXISTS jos_$t");
-        }
-        // Schema bestaat uit meerdere statements
-        if (!$db->multi_query(file_get_contents(__DIR__ . '/../fixtures/schema.sql'))) {
-            throw new RuntimeException('Schema laden mislukt: ' . $db->error);
-        }
-        do {
-            $db->store_result();
-        } while ($db->more_results() && $db->next_result());
-        if ($db->errno) {
-            throw new RuntimeException('Schema laden mislukt: ' . $db->error);
-        }
-        self::$db = $db;
-        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+        return new JoomlaDb($this->cfg['db']);
     }
 
-    protected function setUp(): void
-    {
-        if (self::$db === null) {
-            $this->markTestSkipped('Geen testdatabase beschikbaar (zie docker-compose.test.yml)');
-        }
-        foreach (['users', 'user_usergroup_map', 'comprofiler'] as $t) {
-            self::$db->query("TRUNCATE TABLE jos_$t");
-        }
-        $this->cfg = [
-            'sources' => [['dn' => 'OU=act', 'type' => 'o']],
-            'disabled_sources' => [['dn' => 'OU=off', 'type' => 'o']],
-            'joomla' => ['default_group' => 2, 'user_params' => '{"auth_type":"LDAP"}'],
-            'avatar_dir' => sys_get_temp_dir(),
-            'field_map' => (require __DIR__ . '/../../config.sample.php')['field_map'],
-            'db' => [
-                'host' => getenv('TEST_DB_HOST') ?: '127.0.0.1',
-                'port' => (int) (getenv('TEST_DB_PORT') ?: 33306),
-                'user' => getenv('TEST_DB_USER') ?: 'root',
-                'password' => getenv('TEST_DB_PASSWORD') ?: 'test',
-                'name' => getenv('TEST_DB_NAME') ?: 'joomla_test',
-                'prefix' => 'jos_',
-            ],
-        ];
-    }
-
-    private function run_sync(array $dir, bool $dry = false): int
+    protected function run_sync(array $dir, bool $dry = false): int
     {
         $this->log = [];
-        $store = new JoomlaDb($this->cfg['db']);
-        $code = (new Sync(new FakeDirectory($dir), $store, $this->cfg, function (string $m): void { $this->log[] = $m; }, $dry))->run();
-        $store->close();
+        $code = (new Sync(new FakeDirectory($dir), $this->store(), $this->cfg, function (string $m): void { $this->log[] = $m; }, $dry, $this->details))->run();
         return $code;
-    }
-
-    private function row(string $sql): ?array
-    {
-        return self::$db->query($sql)->fetch_assoc();
     }
 
     private function entries(): array
@@ -133,11 +72,17 @@ final class SyncDatabaseTest extends TestCase
         $this->assertNotSame('0000-00-00 00:00:00', $cb['lastupdatedate']);
     }
 
+    public function testReadsAvatarSettings(): void
+    {
+        $this->assertSame(['', ''], $this->store()->cbAvatarParams());
+        self::$db->query("INSERT INTO jos_comprofiler_fields (name, params) VALUES ('ander', 'x'), ('avatar', '{\"avatarWidth\":\"300\"}')");
+        self::$db->query("INSERT INTO jos_comprofiler_plugin (element, params) VALUES ('ander', 'x'), ('cb.core', '{\"thumbWidth\":\"60\"}')");
+        $this->assertSame(['{"avatarWidth":"300"}', '{"thumbWidth":"60"}'], $this->store()->cbAvatarParams());
+    }
+
     public function testReadsCbColumnsFromRealTable(): void
     {
-        $store = new JoomlaDb($this->cfg['db']);
-        $cols = $store->cbColumns();
-        $store->close();
+        $cols = $this->store()->cbColumns();
         $this->assertContains('cb_Data', $cols);
         $this->assertSame([], missingCbColumns($this->cfg, $cols));
     }
@@ -192,6 +137,39 @@ final class SyncDatabaseTest extends TestCase
         $this->assertSame('1', $before[0]);
     }
 
+    public function testLastUpdateDateOnlyChangesWithData(): void
+    {
+        $date = fn(): string => $this->row('SELECT lastupdatedate d FROM jos_comprofiler')['d'];
+        $reset = fn() => self::$db->query("UPDATE jos_comprofiler SET lastupdatedate = '2020-01-01 00:00:00'");
+        $dir = $this->entries();
+        $this->run_sync($dir);
+
+        $reset();
+        $this->run_sync($dir);
+        $this->assertSame('2020-01-01 00:00:00', $date());
+        $this->assertSame([], preg_grep('/^zmuller/', $this->log));
+
+        // Een testrun meldt hetzelfde als een echte run
+        $this->run_sync($dir, true);
+        $this->assertSame([], preg_grep('/^zmuller/', $this->log));
+
+        // Alleen een hoofdletter in een CB veld
+        $this->details = true;
+        $dir['OU=act'][0]['givenname'][0] = 'zoë';
+        $this->run_sync($dir);
+        $this->assertNotSame('2020-01-01 00:00:00', $date());
+        $this->assertSame(['zmuller bijgewerkt', 'zmuller, firstname: "Zoë" → "zoë"'], array_values(preg_grep('/^zmuller/', $this->log)));
+
+        // Alleen de Joomla gebruiker, ook zonder veldkoppeling
+        $reset();
+        $this->cfg['field_map'] = [];
+        $this->run_sync($dir);
+        $this->assertSame('2020-01-01 00:00:00', $date());
+        $dir['OU=act'][0]['mail'][0] = 'nieuw@example.nl';
+        $this->run_sync($dir);
+        $this->assertNotSame('2020-01-01 00:00:00', $date());
+    }
+
     public function testExistingUserIsUpdatedAndUnblocked(): void
     {
         $this->run_sync($this->entries());
@@ -211,6 +189,74 @@ final class SyncDatabaseTest extends TestCase
         $this->run_sync($dir);
 
         $this->assertSame('1', (string) $this->row("SELECT block FROM jos_users WHERE username='zmuller'")['block']);
+    }
+
+    public function testDeletedSourceRemovesUserButNeverSuperUser(): void
+    {
+        $dir = $this->entries();
+        $dir['OU=act'][] = FakeDirectory::entry('baas');
+        $this->run_sync($dir);
+        self::$db->query("UPDATE jos_user_usergroup_map SET group_id = 8 WHERE user_id = (SELECT id FROM jos_users WHERE username='baas')");
+
+        $this->cfg['deleted_sources'] = [['dn' => 'OU=del', 'type' => 'o']];
+        $code = $this->run_sync([
+            'OU=act' => [FakeDirectory::entry('jan')],
+            'OU=del' => [['samaccountname' => [0 => 'zmuller']], ['samaccountname' => [0 => 'baas']]],
+        ]);
+
+        $this->assertSame(2, $code);
+        $this->assertNull($this->row("SELECT id FROM jos_users WHERE username='zmuller'"));
+        foreach (['users', 'comprofiler', 'user_usergroup_map'] as $t) {
+            $this->assertSame('2', $this->row("SELECT COUNT(*) c FROM jos_$t")['c'], $t);
+        }
+    }
+
+    public function testOrphans(): void
+    {
+        // Alle accounts zijn ooit gesynchroniseerd, behalve 'handmatig'
+        $names = ['weg', 'recentgezien', 'recentingelogd', 'groep', 'uitgesloten', 'beheerder', 'zmuller', 'handmatig'];
+        foreach ($names as $i => $name) {
+            $id = $i + 1;
+            self::$db->query("INSERT INTO jos_users (id, name, username, email, registerDate, params, lastvisitDate)
+                VALUES ($id, '$name', '$name', '$name@x', '2020-01-01', '{}', " . ($name === 'recentingelogd' ? 'UTC_TIMESTAMP() - INTERVAL 5 DAY' : 'NULL') . ')');
+            self::$db->query("INSERT INTO jos_user_usergroup_map VALUES ($id, " . match ($name) { 'beheerder' => 8, 'groep' => 3, default => 2 } . ')');
+            if ($name !== 'handmatig') {
+                $days = $name === 'recentgezien' ? 29 : 31;
+                self::$db->query("INSERT INTO jos_user_profiles VALUES ($id, 'cbldapsync.synced', UTC_TIMESTAMP() - INTERVAL $days DAY, 0), ($id, 'profile.city', '\"x\"', 1)");
+            }
+        }
+        $state = fn(): array => array_column(self::$db->query('SELECT username, block FROM jos_users ORDER BY id')->fetch_all(MYSQLI_ASSOC), 'block', 'username');
+        $before = $state();
+
+        $this->assertSame(0, $this->run_sync($this->entries(), true));
+        $this->cfg['orphans'] = ['action' => 'delete', 'days' => 30, 'exclude_groups' => [3], 'exclude_users' => ['UitGesloten']];
+        $this->assertSame(0, $this->run_sync($this->entries(), true));
+        $this->assertSame($before, $state());
+        $this->assertCount(1, preg_grep('/zou worden verwijderd/', $this->log));
+
+        $this->cfg['orphans']['action'] = 'disable';
+        $this->assertSame(0, $this->run_sync($this->entries()));
+        $this->assertSame(['weg'], array_keys(array_filter($state())));
+        $this->assertCount(1, preg_grep('/beheerder overgeslagen: Super User/', $this->log));
+
+        $this->cfg['orphans']['action'] = 'delete';
+        $this->assertSame(0, $this->run_sync($this->entries()));
+        $this->assertSame(array_values(array_diff($names, ['weg'])), array_keys($state()));
+        $this->assertNull($this->row('SELECT 1 FROM jos_user_profiles WHERE user_id = 1'));
+        $this->assertNotNull($this->row("SELECT 1 FROM jos_user_profiles WHERE user_id = 7 AND profile_key = 'cbldapsync.synced' AND profile_value > UTC_TIMESTAMP() - INTERVAL 1 DAY"));
+        $this->assertNotNull($this->row("SELECT 1 FROM jos_user_profiles WHERE user_id = 7 AND profile_key = 'profile.city'"));
+    }
+
+    public function testBlockedUserKeepsFirstSeenDate(): void
+    {
+        self::$db->query("INSERT INTO jos_users (id, name, username, email, registerDate, params) VALUES (1, 'p', 'piet', 'p@x', '2020-01-01', '{}')");
+        $dir = $this->entries();
+        $dir['OU=off'] = [FakeDirectory::entry('piet')];
+        $this->run_sync($dir);
+        $this->assertNotNull($this->row('SELECT 1 FROM jos_user_profiles WHERE user_id = 1'));
+        self::$db->query("UPDATE jos_user_profiles SET profile_value = '2020-01-01 00:00:00' WHERE user_id = 1");
+        $this->run_sync($dir);
+        $this->assertSame('2020-01-01 00:00:00', $this->row('SELECT profile_value FROM jos_user_profiles WHERE user_id = 1')['profile_value']);
     }
 
     public function testDryRunLeavesDatabaseUntouched(): void
