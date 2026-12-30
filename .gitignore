@@ -2,3 +2,5 @@ config.php
 /vendor/
 composer.lock
 .phpunit.cache/
+/build/
+/dist/

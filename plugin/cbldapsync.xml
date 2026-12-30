@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension type="plugin" group="task" method="upgrade">
+    <name>plg_task_cbldapsync</name>
+    <author>Tazzios</author>
+    <creationDate>2026-12</creationDate>
+    <copyright>(C) Tazzios</copyright>
+    <license>GNU General Public License version 3 or later; see LICENSE</license>
+    <authorUrl>https://github.com/Tazzios/Joomla-CB-LDAP-sync</authorUrl>
+    <version>2.0.0</version>
+    <description>PLG_TASK_CBLDAPSYNC_XML_DESCRIPTION</description>
+    <namespace path="src">Tazzios\Plugin\Task\CbLdapSync</namespace>
+    <scriptfile>script.php</scriptfile>
+    <files>
+        <folder>forms</folder>
+        <folder>language</folder>
+        <folder>layouts</folder>
+        <folder>lib</folder>
+        <folder plugin="cbldapsync">services</folder>
+        <folder>src</folder>
+        <filename>LICENSE</filename>
+    </files>
+    <media destination="plg_task_cbldapsync" folder="media">
+        <folder>js</folder>
+    </media>
+    <config>
+        <fields name="params" addfieldprefix="Tazzios\Plugin\Task\CbLdapSync\Field">
+            <fieldset name="basic">
+                <field name="ldap_uri" type="text" label="PLG_TASK_CBLDAPSYNC_LDAP_URI" description="PLG_TASK_CBLDAPSYNC_LDAP_URI_DESC" hint="ldaps://server:636" filter="raw" required="true"/>
+                <field name="ldap_user" type="text" label="PLG_TASK_CBLDAPSYNC_LDAP_USER" description="PLG_TASK_CBLDAPSYNC_LDAP_USER_DESC" hint="serviceaccount@domain.local" filter="raw" autocomplete="off" required="true"/>
+                <field name="ldap_password" type="password" label="PLG_TASK_CBLDAPSYNC_LDAP_PASSWORD" description="PLG_TASK_CBLDAPSYNC_LDAP_PASSWORD_DESC" filter="raw" autocomplete="new-password"/>
+                <field name="ldap_ca_cert" type="text" label="PLG_TASK_CBLDAPSYNC_LDAP_CA_CERT" description="PLG_TASK_CBLDAPSYNC_LDAP_CA_CERT_DESC" filter="raw"/>
+            </fieldset>
+            <fieldset name="sources" label="PLG_TASK_CBLDAPSYNC_FIELDSET_SOURCES">
+                <field name="sources" type="subform" label="PLG_TASK_CBLDAPSYNC_SOURCES" description="PLG_TASK_CBLDAPSYNC_SOURCES_DESC" multiple="true" min="1" layout="joomla.form.field.subform.repeatable-table" formsource="/plugins/task/cbldapsync/forms/source.xml"/>
+                <field name="disabled_sources" type="subform" label="PLG_TASK_CBLDAPSYNC_DISABLED_SOURCES" description="PLG_TASK_CBLDAPSYNC_DISABLED_SOURCES_DESC" multiple="true" layout="joomla.form.field.subform.repeatable-table" formsource="/plugins/task/cbldapsync/forms/source.xml"/>
+                <field name="deleted_sources" type="subform" label="PLG_TASK_CBLDAPSYNC_DELETED_SOURCES" description="PLG_TASK_CBLDAPSYNC_DELETED_SOURCES_DESC" multiple="true" layout="joomla.form.field.subform.repeatable-table" formsource="/plugins/task/cbldapsync/forms/source.xml"/>
+            </fieldset>
+            <fieldset name="users" label="PLG_TASK_CBLDAPSYNC_FIELDSET_USERS">
+                <field name="default_group" type="usergrouplist" label="PLG_TASK_CBLDAPSYNC_DEFAULT_GROUP" description="PLG_TASK_CBLDAPSYNC_DEFAULT_GROUP_DESC" default="2" checksuperusergroup="1" filter="integer"/>
+                <field name="user_params" type="text" label="PLG_TASK_CBLDAPSYNC_USER_PARAMS" description="PLG_TASK_CBLDAPSYNC_USER_PARAMS_DESC" default="{}" filter="raw"/>
+                <field name="orphan_action" type="list" label="PLG_TASK_CBLDAPSYNC_ORPHAN_ACTION" description="PLG_TASK_CBLDAPSYNC_ORPHAN_ACTION_DESC" default="none" validate="options">
+                    <option value="none">PLG_TASK_CBLDAPSYNC_ORPHAN_NONE</option>
+                    <option value="disable">PLG_TASK_CBLDAPSYNC_ORPHAN_DISABLE</option>
+                    <option value="delete">PLG_TASK_CBLDAPSYNC_ORPHAN_DELETE</option>
+                </field>
+                <field name="orphan_days" type="number" label="PLG_TASK_CBLDAPSYNC_ORPHAN_DAYS" description="PLG_TASK_CBLDAPSYNC_ORPHAN_DAYS_DESC" min="1" default="90" filter="integer" showon="orphan_action!:none"/>
+                <field name="orphan_exclude_groups" type="usergrouplist" label="PLG_TASK_CBLDAPSYNC_ORPHAN_EXCLUDE_GROUPS" description="PLG_TASK_CBLDAPSYNC_ORPHAN_EXCLUDE_GROUPS_DESC" multiple="true" layout="joomla.form.field.list-fancy-select" filter="intarray" showon="orphan_action!:none"/>
+                <field name="orphan_exclude_users" type="textarea" label="PLG_TASK_CBLDAPSYNC_ORPHAN_EXCLUDE_USERS" description="PLG_TASK_CBLDAPSYNC_ORPHAN_EXCLUDE_USERS_DESC" rows="4" filter="raw" showon="orphan_action!:none"/>
+            </fieldset>
+            <fieldset name="fields" label="PLG_TASK_CBLDAPSYNC_FIELDSET_FIELDS">
+                <field name="field_transfer" type="fieldtransfer" label="PLG_TASK_CBLDAPSYNC_TRANSFER_LABEL" description="PLG_TASK_CBLDAPSYNC_TRANSFER_DESC"/>
+                <field name="field_map" type="collapsiblesubform" label="PLG_TASK_CBLDAPSYNC_FIELD_MAP" description="PLG_TASK_CBLDAPSYNC_FIELD_MAP_DESC" multiple="true" formsource="/plugins/task/cbldapsync/forms/field.xml"/>
+            </fieldset>
+        </fields>
+    </config>
+    <changelogurl>https://raw.githubusercontent.com/Tazzios/Joomla-CB-LDAP-sync/main/changelog.xml</changelogurl>
+    <updateservers>
+        <server type="extension" priority="1" name="LDAP sync with Community Builder">https://raw.githubusercontent.com/Tazzios/Joomla-CB-LDAP-sync/main/updates.xml</server>
+    </updateservers>
+</extension>

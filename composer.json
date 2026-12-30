@@ -1,22 +1,31 @@
 {
     "name": "tazzios/joomla-cb-ldap-sync",
-    "description": "Cronjob script to sync LDAP (Active Directory) with Joomla and Community Builder",
+    "description": "Joomla plugin to sync LDAP (Active Directory) users with Joomla and Community Builder",
     "license": "GPL-3.0-or-later",
     "require": {
         "php": ">=8.2",
         "ext-ldap": "*",
-        "ext-mbstring": "*",
-        "ext-mysqli": "*"
+        "ext-mbstring": "*"
     },
     "require-dev": {
+        "ext-mysqli": "*",
+        "joomla/database": "^3.0 || ^4.0",
         "phpunit/phpunit": "^11.5"
     },
     "autoload": {
-        "files": ["src/bootstrap.php"]
+        "files": [
+            "src/bootstrap.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tazzios\\Plugin\\Task\\CbLdapSync\\": "plugin/src/"
+        }
     },
     "scripts": {
         "test": "phpunit --testsuite unit",
-        "test:integration": "phpunit --testsuite integration"
+        "test:integration": "phpunit --testsuite integration",
+        "build": "@php build.php"
     },
     "config": {
         "platform-check": false

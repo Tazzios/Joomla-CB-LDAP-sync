@@ -1,7 +1,11 @@
 <?php
 declare(strict_types=1);
 
+namespace Tazzios\LdapSync;
+
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
+
 
 require_once __DIR__ . '/FakeStore.php';
 require_once __DIR__ . '/FakeDirectory.php';
@@ -15,16 +19,17 @@ final class SyncTest extends TestCase
         return [
             'sources' => [['dn' => 'OU=act', 'type' => 'o']],
             'disabled_sources' => [['dn' => 'OU=off', 'type' => 'o']],
+            'deleted_sources' => [['dn' => 'OU=del', 'type' => 'o']],
             'joomla' => ['default_group' => 2, 'user_params' => '{}'],
-            'avatar_dir' => '/img',
+            'avatar_mode' => 'none',
             'field_map' => [
                 'cb_kantoor' => 'physicaldeliveryofficename',
-                'cb_functiebenaming' => ['attribute' => 'title', 'replace' => ['medewerker ' => 'Mdw. ']],
+                'cb_functiebenaming' => ['attribute' => 'title', 'steps' => [['action' => 'replace', 'search' => 'medewerker ', 'replacement' => 'Mdw. ']]],
             ],
         ];
     }
 
-    private function sync(array $dir, FakeStore $store, bool $dry = false): Sync
+    private function sync(array $dir, FakeStore $store, bool $dry = false, bool $details = false): Sync
     {
         $this->log = [];
         $store->columns ??= [];
@@ -34,7 +39,8 @@ final class SyncTest extends TestCase
         return new Sync(
             new FakeDirectory($dir), $store, $this->config(),
             function (string $m): void { $this->log[] = $m; },
-            $dry, fn() => false
+            $dry,
+            $details
         );
     }
 
@@ -47,7 +53,7 @@ final class SyncTest extends TestCase
         $this->assertSame(['create:jan:group2', 'ensure:1', 'cb:1'], $store->calls);
         $this->assertSame('Naam jan', $store->users['jan']['name']);
         $this->assertSame(
-            ['cb_kantoor', 'cb_functiebenaming', 'avatar', 'avatarapproved'],
+            ['cb_kantoor', 'cb_functiebenaming'],
             array_keys($store->profiles[1])
         );
     }
@@ -89,7 +95,7 @@ final class SyncTest extends TestCase
         $this->sync(['OU=act' => [['dn' => 'CN=x'], FakeDirectory::entry('jan')]], $store)->run();
 
         $this->assertCount(1, $store->users);
-        $this->assertStringContainsString('Overgeslagen', $this->log[0]);
+        $this->assertStringContainsString('Overgeslagen: geen sAMAccountName (CN=x)', implode("\n", $this->log));
     }
 
     public function testOneFailingUserDoesNotStopTheRun(): void
@@ -100,7 +106,7 @@ final class SyncTest extends TestCase
 
         $this->assertSame(2, $code);
         $this->assertArrayHasKey('goed', $store->users);
-        $this->assertStringContainsString('kapot FOUT', implode("\n", $this->log));
+        $this->assertStringContainsString('FOUT bij kapot: db kapot', implode("\n", $this->log));
     }
 
     public function testMissingCbColumnThrowsBeforeAnythingIsWritten(): void
@@ -128,6 +134,56 @@ final class SyncTest extends TestCase
         $this->assertSame('Mdw. ICT', $store->profiles[1]['cb_functiebenaming']);
     }
 
+    public function testDeletesUsersFromDeletedSourceOnly(): void
+    {
+        $store = new FakeStore();
+        $store->users['weg'] = ['id' => 5, 'active' => false, 'name' => 'w', 'email' => 'w'];
+        $store->users['blijft'] = ['id' => 6, 'active' => true, 'name' => 'b', 'email' => 'b'];
+        $code = $this->sync([
+            'OU=act' => [FakeDirectory::entry('jan')],
+            'OU=del' => [['samaccountname' => [0 => 'weg']], ['samaccountname' => [0 => 'onbekend']], ['dn' => 'CN=x']],
+        ], $store)->run();
+
+        $this->assertSame(0, $code);
+        $this->assertSame(['blijft', 'jan'], array_keys($store->users));
+        $this->assertSame(['delete:5'], array_values(preg_grep('/^delete/', $store->calls)));
+    }
+
+    public function testActiveUserIsNeverDeleted(): void
+    {
+        $store = new FakeStore();
+        $this->sync(['OU=act' => [FakeDirectory::entry('jan')], 'OU=del' => [['samaccountname' => [0 => 'JAN']]]], $store)->run();
+
+        $this->assertArrayHasKey('jan', $store->users);
+        $this->assertStringContainsString('niet verwijderd', implode("\n", $this->log));
+    }
+
+    public function testRefusedDeleteIsReportedAndRunContinues(): void
+    {
+        $store = new FakeStore();
+        $store->failFor = 'admin';
+        $store->users['admin'] = ['id' => 1, 'active' => true, 'name' => 'a', 'email' => 'a'];
+        $store->users['weg'] = ['id' => 5, 'active' => true, 'name' => 'w', 'email' => 'w'];
+        $code = $this->sync([
+            'OU=act' => [FakeDirectory::entry('jan')],
+            'OU=del' => [['samaccountname' => [0 => 'admin']], ['samaccountname' => [0 => 'weg']]],
+        ], $store)->run();
+
+        $this->assertSame(2, $code);
+        $this->assertArrayHasKey('admin', $store->users);
+        $this->assertArrayNotHasKey('weg', $store->users);
+    }
+
+    public function testDryRunDoesNotDelete(): void
+    {
+        $store = new FakeStore();
+        $store->users['weg'] = ['id' => 5, 'active' => true, 'name' => 'w', 'email' => 'w'];
+        $this->sync(['OU=act' => [FakeDirectory::entry('jan')], 'OU=del' => [['samaccountname' => [0 => 'weg']]]], $store, true)->run();
+
+        $this->assertSame([], $store->calls);
+        $this->assertStringContainsString('weg zou worden verwijderd', implode("\n", $this->log));
+    }
+
     public function testNoUsersFoundThrows(): void
     {
         $this->expectException(RuntimeException::class);
@@ -147,9 +203,80 @@ final class SyncTest extends TestCase
         $this->assertSame([], $store->calls);
         $this->assertTrue($store->users['oud']['active']);
         $all = implode("\n", $this->log);
-        $this->assertStringContainsString('[dry-run] 1. jan zou worden toegevoegd', $all);
+        $this->assertStringContainsString('jan zou worden toegevoegd', $all);
+        // 'oud' staat in twee bronnen, maar telt één keer
+        $this->assertStringContainsString('Toevoegen: 1, bijwerken: 1, ongewijzigd: 0, uitschakelen: 1, verwijderen: 0', $all);
         $this->assertStringContainsString('piet zou worden bijgewerkt', $all);
-        $this->assertStringContainsString('oud account uitgeschakeld', $all);
+        $this->assertStringContainsString('oud zou worden uitgeschakeld', $all);
+    }
+
+    public function testRefusedUserIsReportedAndProfileIsStillUpdated(): void
+    {
+        $dir = ['OU=act' => [FakeDirectory::entry('jan', '512', ['title' => [0 => 'chef']]), FakeDirectory::entry('nieuw')]];
+        foreach ([true, false] as $dry) {
+            $store = new FakeStore();
+            $store->users['jan'] = ['id' => 7, 'active' => true, 'name' => 'oud', 'email' => 'x'];
+            $store->refuse = ['jan' => 'e-mail bestaat al', 'nieuw' => 'e-mail bestaat al'];
+            $store->failFor = 'nieuw';
+            $this->assertSame(2, $this->sync($dir, $store, $dry, true)->run());
+            $this->assertStringContainsString('e-mail bestaat al', implode(preg_grep('/^FOUT bij jan/', $this->log)));
+            $this->assertCount(1, preg_grep('/^FOUT bij nieuw/', $this->log));
+            $this->assertSame([], preg_grep('/^jan, (naam|e-mail)/', $this->log));
+            $this->assertStringEndsWith('fouten: 2', end($this->log));
+            if (!$dry) {
+                $this->assertSame('chef', $store->profiles[7]['cb_functiebenaming']);
+            }
+        }
+    }
+
+    public function testLogStartsWithSettingsAndEndsWithSummary(): void
+    {
+        $this->sync(['OU=act' => [FakeDirectory::entry('jan'), ['dn' => 'CN=x']]], new FakeStore())->run();
+        $this->assertSame([
+            'Echte run: wijzigingen worden opgeslagen',
+            'Actieve gebruikers: OU=act',
+            'Te blokkeren gebruikers: OU=off',
+            'Te verwijderen gebruikers: OU=del',
+            'Inactieve gebruikers: niets doen',
+            'Velden: cb_kantoor, cb_functiebenaming',
+            'jan toegevoegd (id 1)',
+            'Overgeslagen: geen sAMAccountName (CN=x)',
+            'Klaar. Toegevoegd: 1, bijgewerkt: 0, ongewijzigd: 0, uitgeschakeld: 0, verwijderd: 0, overgeslagen: 1, waarschuwingen: 0, fouten: 0',
+        ], $this->log);
+    }
+
+    public function testDetailsShowOldAndNewValues(): void
+    {
+        $store = new FakeStore();
+        $store->users['jan'] = ['id' => 7, 'active' => false, 'name' => 'Naam jan', 'email' => 'oud@example.nl'];
+        $store->profiles[7] = ['cb_kantoor' => 'Delft', 'cb_functiebenaming' => null];
+        $dir = ['OU=act' => [FakeDirectory::entry('jan', '512', ['physicaldeliveryofficename' => [0 => "Den\nHaag"]])]];
+        $expected = [
+            'jan, e-mail: "oud@example.nl" → "jan@example.nl"',
+            'jan, account: geblokkeerd → actief',
+            'jan, cb_kantoor: "Delft" → "Den Haag"',
+        ];
+        foreach ([true, false] as $dry) {
+            $this->sync($dir, $store, $dry)->run();
+            $this->assertSame([], preg_grep('/→/', $this->log), 'standaard geen waarden in het log');
+            if (!$dry) {
+                $store->users['jan'] = ['id' => 7, 'active' => false, 'name' => 'Naam jan', 'email' => 'oud@example.nl'];
+                $store->profiles[7] = ['cb_kantoor' => 'Delft', 'cb_functiebenaming' => null];
+            }
+            $this->sync($dir, $store, $dry, true)->run();
+            $this->assertSame($expected, array_values(preg_grep('/→/', $this->log)));
+        }
+        $this->sync($dir, $store, true, true)->run();
+        $this->assertSame([], preg_grep('/^jan/', $this->log));
+        $this->assertStringContainsString('ongewijzigd: 1', end($this->log));
+    }
+
+    public function testEveryChangeIsListed(): void
+    {
+        $entries = array_map(fn(int $i) => FakeDirectory::entry("u$i"), range(1, 300));
+        $this->sync(['OU=act' => $entries], new FakeStore())->run();
+        $this->assertCount(300, preg_grep('/^u\d+ toegevoegd/', $this->log));
+        $this->assertStringContainsString('Toegevoegd: 300', end($this->log));
     }
 
     public function testSecondRunIsIdempotent(): void

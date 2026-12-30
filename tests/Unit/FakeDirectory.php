@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+namespace Tazzios\LdapSync;
+
 /** UserDirectory met vaste entries per DN. */
 final class FakeDirectory implements UserDirectory
 {
@@ -12,6 +14,16 @@ final class FakeDirectory implements UserDirectory
     public function users(string $dn, string $type, array $attributes): array
     {
         return $this->byDn[$dn] ?? [];
+    }
+
+    public function read(string $dn, array $attributes): ?array
+    {
+        foreach (array_merge(...array_values($this->byDn)) as $entry) {
+            if ($entry['dn'] === $dn) {
+                return $entry;
+            }
+        }
+        return null;
     }
 
     public static function entry(string $sam, string $uac = '512', array $extra = []): array

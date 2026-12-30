@@ -1,0 +1,11 @@
+# Het deel van het Active Directory schema dat de sync gebruikt, met verzonnen OID's.
+# objectCategory is hier tekst: Active Directory zoekt met (objectCategory=person) op de korte naam.
+attributetype ( 1.1.2.1.1 NAME 'sAMAccountName' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.1.2.1.2 NAME 'userAccountControl' EQUALITY integerMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.27 SINGLE-VALUE )
+attributetype ( 1.1.2.1.3 NAME 'objectCategory' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.1.2.1.4 NAME 'department' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+attributetype ( 1.1.2.1.5 NAME 'thumbnailPhoto' SYNTAX 1.3.6.1.4.1.1466.115.121.1.40 SINGLE-VALUE )
+objectclass ( 1.1.2.2.1 NAME 'user' SUP organizationalPerson STRUCTURAL MUST ( sAMAccountName $ objectCategory )
+    MAY ( name $ mail $ userAccountControl $ department $ thumbnailPhoto ) )
+objectclass ( 1.1.2.2.2 NAME 'computer' SUP user STRUCTURAL )
+objectclass ( 1.1.2.2.3 NAME 'group' SUP top STRUCTURAL MUST cn MAY member )

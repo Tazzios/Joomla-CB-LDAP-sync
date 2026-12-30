@@ -1,0 +1,128 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    name: PHPUnit, MariaDB and OpenLDAP (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The sync needs PHP 8.2+, Joomla 6 needs PHP 8.3+
+        php: ['8.2', '8.3', '8.4']
+    services:
+      # Same as docker-compose.test.yml
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: test
+          MARIADB_DATABASE: joomla_test
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ldap, mbstring, mysqli, gd
+          coverage: none
+      - name: PHP syntax check
+        run: |
+          find build.php src plugin tests -name '*.php' -print0 \
+            | xargs -0 -n1 php -l
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress --prefer-dist
+      - name: Start the LDAP test server
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q slapd ldap-utils
+          bash tests/ldap/start.sh
+      # Without a database or LDAP server the integration tests are skipped, that must not pass unnoticed
+      - name: Run tests
+        run: vendor/bin/phpunit --fail-on-skipped
+
+  joomla:
+    name: Scheduled task in Joomla ${{ matrix.joomla }} (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - joomla: '5.4.4'
+            php: '8.2'
+          - joomla: '6.2.2'
+            php: '8.4'
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: test
+          MARIADB_DATABASE: joomla_test
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ldap, mbstring, mysqli, gd, intl, simplexml, zip
+          coverage: none
+      - name: Start the LDAP test server
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q slapd ldap-utils
+          bash tests/ldap/start.sh
+      - name: Install Joomla and the plugin, run the task
+        run: bash tests/joomla/run.sh ${{ matrix.joomla }}
+
+  package:
+    name: Joomla manifest and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip
+          coverage: none
+      - name: Install xmllint
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils
+      - name: XML is well formed
+        run: xmllint --noout plugin/cbldapsync.xml plugin/forms/*.xml updates.xml changelog.xml
+      - name: Every file in the manifest is in the zip
+        run: |
+          php build.php
+          unzip -q build/plg_task_cbldapsync.zip -d package
+          manifest=package/cbldapsync.xml
+          for f in $(xmllint --xpath '//files/*/text() | //scriptfile/text()' "$manifest"); do
+            test -e "package/$f" || { echo "::error::$f is missing in the zip"; exit 1; }
+          done
+          media=$(xmllint --xpath 'string(//media/@folder)' "$manifest")
+          for f in $(xmllint --xpath '//media/*/text()' "$manifest"); do
+            test -e "package/$media/$f" || { echo "::error::$media/$f is missing in the zip"; exit 1; }
+          done
+
+  javascript:
+    name: JavaScript and release script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JavaScript syntax check
+        run: for f in plugin/media/js/*.js; do node --check "$f"; done
+      - name: Run tests
+        run: node --test tests/js/*.test.js
